@@ -494,6 +494,7 @@ export function IncomeTracker({ isPrivate }: IncomeTrackerProps) {
                   <ScenarioSimulator 
                     simulation={simulation}
                     onUpdate={setSimulation}
+                    onClose={() => setIsSimulationOpen(false)}
                     bonusBase={activeYearData.bonusBase}
                     averageMonthlyNet={yearlyTotals.finalNet / 12}
                     isPrivate={isPrivate}

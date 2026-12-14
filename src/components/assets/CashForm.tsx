@@ -5,6 +5,7 @@ import { Vault, ChevronDown, X, Calendar as CalendarIcon , Save } from "lucide-r
 import { CashAsset } from "../../types";
 import { db, emitSyncEvent, syncWithFirebase } from "../../config/db";
 import { cn, maskDateInput, toISOLocalDate, parseISOLocalDate } from "../../lib/utils";
+import { sanitizeDecimalInput } from "../../lib/numberInput";
 import { auth } from "../../config/firebase";
 import { motion, AnimatePresence } from "motion/react";
 import { getExchangeRates, getCachedExchangeRates, convertToRub, CurrencyRates } from "../../services/currency";
@@ -228,21 +229,14 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                     inputMode="decimal"
                     value={amountStr}
                     onChange={(e) => {
-                      const val = e.target.value.replace(",", ".");
-                      if (/^[0-9]*[.]?[0-9]*$/.test(val) || val === "") {
-                        setAmountStr(val);
+                      const res = sanitizeDecimalInput(e.target.value);
+                      if (res) {
+                        setAmountStr(res.display);
                         setFormError(null);
-                        if (val === "" || val === ".") {
-                          setFormData((prev) => ({ ...prev, amount: 0 }));
-                          return;
-                        }
-                        const parsed = Number(val);
-                        if (Number.isFinite(parsed)) {
-                          setFormData((prev) => ({
-                            ...prev,
-                            amount: parsed,
-                          }));
-                        }
+                        setFormData((prev) => ({
+                          ...prev,
+                          amount: res.value ?? 0,
+                        }));
                       }
                     }}
                     className={cn("apple-input w-full tabular-nums text-sm", Boolean(amountStr) ? "pr-24" : "pr-20")}
@@ -367,25 +361,14 @@ export function CashForm({ onClose, assetToEdit }: CashFormProps) {
                           inputMode="decimal"
                           value={exchangeRateOnOpenStr}
                           onChange={(e) => {
-                            const typed = e.target.value;
-                            const normalized = typed.replace(",", ".");
-                            if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || typed === "") {
-                              setExchangeRateOnOpenStr(typed);
+                            const res = sanitizeDecimalInput(e.target.value);
+                            if (res) {
+                              setExchangeRateOnOpenStr(res.display);
                               setFormError(null);
-                              if (typed === "" || normalized === ".") {
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  exchangeRateOnOpen: undefined,
-                                }));
-                                return;
-                              }
-                              const parsed = Number(normalized);
-                              if (Number.isFinite(parsed)) {
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  exchangeRateOnOpen: parsed,
-                                }));
-                              }
+                              setFormData((prev) => ({
+                                ...prev,
+                                exchangeRateOnOpen: res.value ?? undefined,
+                              }));
                             }
                           }}
                           className={cn("apple-input w-full tabular-nums text-sm", Boolean(exchangeRateOnOpenStr) && "pr-9")}

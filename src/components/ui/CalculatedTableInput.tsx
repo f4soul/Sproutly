@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, Calculator, XCircle, Save } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { formatCurrency } from '../../lib/taxCalculator';
+import { parseNumericInput } from '../../lib/numberInput';
 import { useModalScrollLock } from '../../lib/useModalScrollLock';
 
 interface CalculatedTableInputProps {
@@ -48,9 +49,8 @@ export const CalculatedTableInput = ({
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    const valStr = localValue.replace(/,/g, '.').replace(/\s/g, '');
-    let num = parseFloat(valStr);
-    if (!Number.isFinite(num) || num < 0) num = 0;
+    const parsed = parseNumericInput(localValue);
+    const num = parsed !== null && parsed >= 0 ? parsed : 0;
 
     onChange(num);
     setIsOpen(false);
@@ -60,8 +60,8 @@ export const CalculatedTableInput = ({
 
   let liveComputed = computedValue;
   if (baseAmount !== undefined && localValue !== '') {
-    let v = parseFloat(localValue.replace(/,/g, '.').replace(/\s/g, ''));
-    if (!Number.isFinite(v) || v < 0) v = 0;
+    const parsed = parseNumericInput(localValue);
+    const v = parsed !== null && parsed >= 0 ? parsed : 0;
     if (type === 'coef') liveComputed = baseAmount * v;
     else liveComputed = baseAmount * (v / 100);
   } else if (localValue === '') {

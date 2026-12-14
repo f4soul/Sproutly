@@ -5,6 +5,7 @@ import { Bitcoin, ChevronDown, X, Calendar as CalendarIcon , Save } from "lucide
 import { CryptoAsset } from "../../types";
 import { db, emitSyncEvent, syncWithFirebase } from "../../config/db";
 import { cn, maskDateInput, toISOLocalDate, parseISOLocalDate } from "../../lib/utils";
+import { sanitizeDecimalInput } from "../../lib/numberInput";
 import { auth } from "../../config/firebase";
 import { motion } from "motion/react";
 import { CryptoLogo } from "./CryptoLogo";
@@ -261,17 +262,14 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
     : POPULAR_TICKERS.filter(b => b.toLowerCase().includes(query.toLowerCase()));
 
   const handleAmountChange = (val: string, setter: (val: string) => void, field: keyof CryptoAsset) => {
-    const formatted = val.replace(",", ".");
-    if (/^[0-9]*[.,]?[0-9]*$/.test(formatted) || formatted === "") {
-      setter(formatted);
+    const res = sanitizeDecimalInput(val);
+    if (res) {
+      setter(res.display);
       setFormError(null);
-      const parsed = formatted === "" ? 0 : Number(formatted);
-      if (Number.isFinite(parsed)) {
-        setFormData((prev) => ({
-          ...prev,
-          [field]: parsed,
-        }));
-      }
+      setFormData((prev) => ({
+        ...prev,
+        [field]: res.value ?? 0,
+      }));
     }
   };
 
@@ -641,18 +639,14 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                       inputMode="decimal"
                       value={purchaseRateStr}
                       onChange={(e) => {
-                        const typed = e.target.value;
-                        const normalized = typed.replace(/\s+/g, "").replace(",", ".");
-                        if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || typed === "") {
-                          setPurchaseRateStr(typed);
+                        const res = sanitizeDecimalInput(e.target.value);
+                        if (res) {
+                          setPurchaseRateStr(res.display);
                           setFormError(null);
-                          const parsed = typed.trim() === "" ? undefined : Number(normalized);
-                          if (parsed === undefined || Number.isFinite(parsed)) {
-                            setFormData((prev) => ({
-                              ...prev,
-                              purchaseRate: parsed,
-                            }));
-                          }
+                          setFormData((prev) => ({
+                            ...prev,
+                            purchaseRate: res.value ?? undefined,
+                          }));
                         }
                       }}
                       className={cn("apple-input w-full tabular-nums text-sm", Boolean(purchaseRateStr) && "pr-9")}

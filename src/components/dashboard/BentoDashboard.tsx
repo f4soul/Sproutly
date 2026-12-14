@@ -4,13 +4,11 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   Wallet,
   Landmark,
-  Calendar,
   ArrowUpRight,
   ArrowDownRight,
   Eye,
   EyeOff,
   Info,
-  Activity,
   ChevronDown
 } from "lucide-react";
 import { Deposit, CashAsset, InvestmentAsset, CryptoAsset, TaxYearSettings, AppSettings } from "../../types";
@@ -25,12 +23,8 @@ import {
   CurrencyRates,
 } from "../../services/currency";
 import { isDepositClosed, calculateIncome } from "../../lib/depositCalculations";
-import { DepositHeatmap } from "../deposits/DepositHeatmap";
-import { HeatmapIcon } from "../ui/HeatmapIcon";
-
 import { AnimatedCurrency } from "../ui/AnimatedCurrency";
 import { AnimatedPercentage } from "../ui/AnimatedPercentage";
-import { AutoFitText } from "../ui/AutoFitText";
 import { PrivacyBlur } from "../ui/PrivacyBlur";
 import { EmptyState } from "../ui/EmptyState";
 import { UpcomingEvents } from "./UpcomingEvents";
@@ -281,16 +275,16 @@ export function BentoDashboard({
   const limitProgress = Math.min(100, (data.depositsIncome / data.limit) * 100);
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto w-full min-w-0">
+    <div className="space-y-4 md:space-y-6 max-w-6xl mx-auto w-full min-w-0">
       {/* Bento Grid */}
       <motion.div
         id="bento-grid"
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 lg:auto-rows-[180px]"
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 md:gap-4 lg:auto-rows-[180px]"
       >
         {/* Main Capital Card (2/3 width) */}
         <motion.div
           whileHover={{ y: -4 }}
-          className="col-span-1 md:col-span-2 lg:col-span-4 lg:row-span-2 apple-card p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden group"
+          className="col-span-1 md:col-span-2 lg:col-span-4 lg:row-span-2 apple-card p-4 sm:p-5 flex flex-col justify-between relative overflow-hidden group"
         >
           {/* Decorative shapes */}
           <div className="absolute top-0 right-0 w-64 h-64 bg-primary-500/10 dark:bg-primary-500/20 rounded-full blur-3xl -translate-y-32 translate-x-32 transition-transform duration-700 group-hover:scale-110" />
@@ -583,7 +577,7 @@ export function BentoDashboard({
         <motion.div
           whileHover={{ y: -4 }}
           className={cn(
-            "@container col-span-1 md:col-span-1 lg:col-span-2 lg:row-span-1 apple-card p-4 sm:p-5 flex flex-col justify-between items-start min-w-0 h-full relative overflow-hidden !overflow-visible transition-all",
+            "@container col-span-1 md:col-span-1 lg:col-span-2 lg:row-span-1 apple-card p-4 sm:p-5 flex flex-col justify-between items-start min-w-0 h-full relative overflow-hidden !overflow-visible transition-shadow",
             isInvestBreakdownOpen ? "z-50" : "z-10"
           )}
         >

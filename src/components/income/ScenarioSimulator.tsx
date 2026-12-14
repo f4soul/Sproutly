@@ -1,15 +1,17 @@
 import React, { useState, useEffect, Fragment } from 'react';
 import { Listbox, Transition } from '@headlessui/react';
-import { SquareStop, Zap, HandCoins, RussianRuble, Gift, ChevronDown, Check } from 'lucide-react';
+import { SquareStop, Zap, HandCoins, RussianRuble, Gift, ChevronDown, Check, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SimulationState } from '../../types';
 import { cn, formatCurrency } from '../../lib/utils';
+import { sanitizeDecimalInput } from '../../lib/numberInput';
 import { ClearButton } from '../ui/ClearButton';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
 
 interface ScenarioSimulatorProps {
   simulation: SimulationState;
   onUpdate: (simulation: SimulationState) => void;
+  onClose?: () => void;
   bonusBase?: number;
   averageMonthlyNet?: number;
   isPrivate?: boolean;
@@ -30,6 +32,7 @@ const TYPE_OPTIONS = [
 export function ScenarioSimulator({
   simulation,
   onUpdate,
+  onClose,
   bonusBase = 0,
   averageMonthlyNet,
   isPrivate = false,
@@ -82,48 +85,32 @@ export function ScenarioSimulator({
     });
   };
 
+  const handleClose = () => {
+    stopSimulation();
+    onClose?.();
+  };
+
   const handleProjectedSalaryChange = (val: string) => {
-    const normalized = val.replace(',', '.');
-    if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || val === '') {
-      setProjectedSalaryStr(normalized);
-      if (normalized === '' || normalized === '.') {
-        onUpdate({ ...simulation, projectedSalary: undefined });
-      } else {
-        const num = Number(normalized);
-        if (Number.isFinite(num)) {
-          onUpdate({ ...simulation, projectedSalary: num });
-        }
-      }
+    const res = sanitizeDecimalInput(val);
+    if (res) {
+      setProjectedSalaryStr(res.display);
+      onUpdate({ ...simulation, projectedSalary: res.value ?? undefined });
     }
   };
 
   const handleBonusValueChange = (val: string) => {
-    const normalized = val.replace(',', '.');
-    if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || val === '') {
-      setBonusValueStr(normalized);
-      if (normalized === '' || normalized === '.') {
-        onUpdate({ ...simulation, bonusValue: undefined });
-      } else {
-        const num = Number(normalized);
-        if (Number.isFinite(num)) {
-          onUpdate({ ...simulation, bonusValue: num });
-        }
-      }
+    const res = sanitizeDecimalInput(val);
+    if (res) {
+      setBonusValueStr(res.display);
+      onUpdate({ ...simulation, bonusValue: res.value ?? undefined });
     }
   };
 
   const handleExtraIncomeChange = (val: string) => {
-    const normalized = val.replace(',', '.');
-    if (/^[0-9]*[.]?[0-9]*$/.test(normalized) || val === '') {
-      setExtraIncomeStr(normalized);
-      if (normalized === '' || normalized === '.') {
-        onUpdate({ ...simulation, extraIncome: 0 });
-      } else {
-        const num = Number(normalized);
-        if (Number.isFinite(num)) {
-          onUpdate({ ...simulation, extraIncome: num });
-        }
-      }
+    const res = sanitizeDecimalInput(val);
+    if (res) {
+      setExtraIncomeStr(res.display);
+      onUpdate({ ...simulation, extraIncome: res.value ?? 0 });
     }
   };
 
@@ -212,7 +199,7 @@ export function ScenarioSimulator({
                 type="button"
                 onClick={stopSimulation}
                 aria-label="Остановить симуляцию"
-                className="relative group flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 bg-slate-100 dark:bg-white/5 hover:bg-rose-500/10 text-slate-700 dark:text-white hover:text-rose-500 dark:hover:text-rose-400 rounded-xl transition-colors border border-slate-200 dark:border-white/10 hover:border-rose-500/20 active:scale-95 after:content-[''] after:absolute after:-inset-1.5"
+                className="relative group flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 bg-slate-100 dark:bg-white/5 hover:bg-rose-500/10 text-slate-700 dark:text-white hover:text-rose-500 dark:hover:text-rose-400 rounded-xl transition-colors border border-slate-200 dark:border-white/10 hover:border-rose-500/20 active:scale-95 after:content-[''] after:absolute after:-inset-y-1.5 after:-left-1.5 after:right-0"
                 title="Остановить симуляцию"
               >
                 <SquareStop size={16} fill="currentColor" className="transition-transform group-hover:scale-110" />
@@ -222,10 +209,21 @@ export function ScenarioSimulator({
                 type="button"
                 onClick={startSimulation}
                 aria-label="Запустить симуляцию"
-                className="relative group flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 bg-primary-500 hover:bg-primary-600 text-white rounded-xl transition-colors shadow-sm active:scale-95 after:content-[''] after:absolute after:-inset-1.5"
+                className="relative group flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 bg-primary-500 hover:bg-primary-600 text-white rounded-xl transition-colors shadow-sm active:scale-95 after:content-[''] after:absolute after:-inset-y-1.5 after:-left-1.5 after:right-0"
                 title="Запустить симуляцию"
               >
                 <Zap size={16} fill="currentColor" className="transition-transform group-hover:scale-110" />
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={handleClose}
+                aria-label="Закрыть What-if"
+                title="Остановить и закрыть What-if"
+                className="relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors active:scale-95 cursor-pointer focus:outline-none after:content-[''] after:absolute after:-inset-y-1.5 after:left-0 after:-right-1.5"
+              >
+                <X size={18} />
               </button>
             )}
           </div>

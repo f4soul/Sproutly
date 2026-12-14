@@ -17,17 +17,18 @@ import {
   Check,
   RotateCcw,
 } from "lucide-react";
-import { Listbox, Transition, Combobox, Dialog } from "@headlessui/react";
-import DatePicker, { registerLocale } from "react-datepicker";
+import { Listbox, Transition, Dialog } from "@headlessui/react";
+import { registerLocale } from "react-datepicker";
 import { ru } from "date-fns/locale";
 import "react-datepicker/dist/react-datepicker.css";
 import { motion, AnimatePresence } from "motion/react";
-import { Deposit, CalculationFormula, Bank } from "../../types";
+import { Deposit, Bank } from "../../types";
+import { sanitizeDecimalInput } from "../../lib/numberInput";
 
 import { BankIconEditor } from "./BankIconEditor";
 import { db, syncWithFirebase } from "../../config/db";
 import { cn } from "../../lib/utils";
-import { addDays, differenceInDays } from "date-fns";
+import { differenceInDays } from "date-fns";
 import { auth } from "../../config/firebase";
 import {
   getAllBanks,
@@ -35,7 +36,6 @@ import {
   syncCustomBanksCache,
 } from "../../lib/banks";
 import { calculateIncome } from "../../lib/depositCalculations";
-import { BankLogo } from "./BankLogo";
 import { getExchangeRates, getCachedExchangeRates, convertToRub, CurrencyRates } from "../../services/currency";
 import { formatCurrency } from "../../lib/taxCalculator";
 
@@ -703,17 +703,13 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       inputMode="decimal"
                       value={amountStr}
                       onChange={(e) => {
-                        const val = e.target.value.replace(",", ".");
-                        // Allow only digits, single dot or comma and decimals
-                        if (/^[0-9]*[.,]?[0-9]*$/.test(val) || val === "") {
-                          setAmountStr(val);
-                          const parsed = val === "" ? 0 : Number(val);
-                          if (!isNaN(parsed)) {
-                            setFormData((prev) => ({
-                              ...prev,
-                              amount: parsed,
-                            }));
-                          }
+                        const res = sanitizeDecimalInput(e.target.value);
+                        if (res) {
+                          setAmountStr(res.display);
+                          setFormData((prev) => ({
+                            ...prev,
+                            amount: res.value ?? 0,
+                          }));
                         }
                       }}
                       className={cn("apple-input w-full tabular-nums text-sm", Boolean(amountStr) ? "pr-24" : "pr-16")}
@@ -822,21 +818,13 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                           inputMode="decimal"
                           value={exchangeRateOnOpenStr}
                           onChange={(e) => {
-                            const typed = e.target.value;
-                            const normalized = typed.replace(",", ".");
-                            if (
-                              /^[0-9]*[.]?[0-9]*$/.test(normalized) ||
-                              typed === ""
-                            ) {
-                              setExchangeRateOnOpenStr(typed);
-                              const parsed =
-                                typed === "" ? undefined : Number(normalized);
-                              if (parsed === undefined || !isNaN(parsed)) {
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  exchangeRateOnOpen: parsed,
-                                }));
-                              }
+                            const res = sanitizeDecimalInput(e.target.value);
+                            if (res) {
+                              setExchangeRateOnOpenStr(res.display);
+                              setFormData((prev) => ({
+                                ...prev,
+                                exchangeRateOnOpen: res.value ?? undefined,
+                              }));
                             }
                           }}
                           className={cn(
@@ -1017,13 +1005,10 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                         inputMode="decimal"
                         value={rateStr}
                         onChange={(e) => {
-                          const val = e.target.value.replace(",", ".");
-                          if (/^[0-9]*[.,]?[0-9]*$/.test(val) || val === "") {
-                            setRateStr(val);
-                            const parsed = val === "" ? 0 : Number(val);
-                            if (!isNaN(parsed)) {
-                              setFormData((prev) => ({ ...prev, rate: parsed }));
-                            }
+                          const res = sanitizeDecimalInput(e.target.value);
+                          if (res) {
+                            setRateStr(res.display);
+                            setFormData((prev) => ({ ...prev, rate: res.value ?? 0 }));
                           }
                         }}
                         className={cn(
@@ -1093,12 +1078,12 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       inputMode="decimal"
                       value={factIncomeStr}
                       onChange={(e) => {
-                        const val = e.target.value.replace(",", ".");
-                        if (/^[0-9]*[.,]?[0-9]*$/.test(val) || val === "") {
-                          setFactIncomeStr(val);
+                        const res = sanitizeDecimalInput(e.target.value);
+                        if (res) {
+                          setFactIncomeStr(res.display);
                           setFormData((prev) => ({
                             ...prev,
-                            factIncome: val === "" ? undefined : Number(val),
+                            factIncome: res.value ?? undefined,
                           }));
                         }
                       }}

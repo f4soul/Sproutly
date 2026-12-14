@@ -5,6 +5,7 @@ import { ReceiptRussianRuble, Plus, ChevronRight, Trash2, X, Check } from 'lucid
 import { useSettings } from '../../../context/SettingsContext';
 import { db, syncWithFirebase } from '../../../config/db';
 import { formatCurrency } from '../../../lib/taxCalculator';
+import { sanitizeDecimalInput } from '../../../lib/numberInput';
 import { showToast } from '../../../lib/toast';
 import { useModalScrollLock } from '../../../lib/useModalScrollLock';
 import { TaxYearSettings } from '../../../types';
@@ -272,13 +273,16 @@ export function DepositsTaxSettings() {
                         <div className="relative">
                           <input
                             id="deposit-tax-limit"
-                            type="number"
-                            min={0}
-                            step={10000}
-                            value={editingSetting.limit}
-                            onChange={(e) =>
-                              updateYearSetting(editingSetting.year, 'limit', Number(e.target.value) || 0)
-                            }
+                            type="text"
+                            inputMode="decimal"
+                            value={editingSetting.limit === 0 ? '' : String(editingSetting.limit)}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const res = sanitizeDecimalInput(e.target.value);
+                              if (res) {
+                                updateYearSetting(editingSetting.year, 'limit', Math.max(0, res.value ?? 0));
+                              }
+                            }}
                             className="apple-input w-full pr-10 font-bold tabular-nums focus:border-deposit-500 focus:ring-deposit-500/20"
                           />
                           <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold pointer-events-none">
@@ -300,13 +304,20 @@ export function DepositsTaxSettings() {
                         <div className="relative">
                           <input
                             id="deposit-tax-rate"
-                            type="number"
-                            min={0}
-                            max={100}
-                            value={editingSetting.ndflRate}
-                            onChange={(e) =>
-                              updateYearSetting(editingSetting.year, 'ndflRate', Number(e.target.value) || 0)
-                            }
+                            type="text"
+                            inputMode="decimal"
+                            value={editingSetting.ndflRate === 0 ? '' : String(editingSetting.ndflRate)}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const res = sanitizeDecimalInput(e.target.value);
+                              if (res) {
+                                updateYearSetting(
+                                  editingSetting.year,
+                                  'ndflRate',
+                                  Math.min(100, Math.max(0, res.value ?? 0))
+                                );
+                              }
+                            }}
                             className="apple-input w-full pr-10 font-bold tabular-nums text-deposit-600 dark:text-deposit-400 focus:border-deposit-500 focus:ring-deposit-500/20"
                           />
                           <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold pointer-events-none">

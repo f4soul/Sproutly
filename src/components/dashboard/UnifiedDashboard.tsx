@@ -111,10 +111,11 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
                 setShowYearDropdown(!showYearDropdown);
               }}
               className={cn(
-                "relative px-2 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700 hover:text-primary-600 dark:hover:text-primary-400 rounded-xl transition-all w-[30px] h-[30px] focus:outline-none after:content-[''] after:absolute after:-inset-1.5",
+                "relative px-2 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700 hover:text-primary-600 dark:hover:text-primary-400 rounded-xl transition-all w-[30px] h-[30px] focus:outline-none cursor-pointer after:content-[''] after:absolute after:-inset-1.5",
                 showYearDropdown && "bg-white dark:bg-slate-700 text-primary-600 dark:text-primary-400 shadow-sm"
               )}
               title={`Выбрать год (текущий: ${selectedYear})`}
+              aria-label={`Выбрать год, текущий ${selectedYear}`}
             >
               <Calendar size={15} />
             </button>
@@ -186,7 +187,7 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
             )}
 
             {activeSubTab === 'income' && activeYearData && (
-              <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-4 md:gap-6">
                 <YearSummary
                   yearlyTotals={yearlyTotals}
                   netDiff={netDiff}
@@ -196,7 +197,7 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
                   onShowTaxInfo={() => setIsTaxInfoModalOpen(true)}
                   isPrivate={isPrivate}
                 />
-                <ChartsSection yearlyTotals={yearlyTotals} isPrivate={isPrivate} />
+                <ChartsSection yearlyTotals={yearlyTotals} isPrivate={isPrivate} selectedYear={selectedYear} />
               </div>
             )}
 

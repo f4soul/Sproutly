@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { cn } from '../../lib/utils';
 import { formatNumber } from '../../lib/taxCalculator';
+import { parseNumericInput } from '../../lib/numberInput';
 
 export const TableInput = ({
   value,
@@ -42,8 +43,8 @@ export const TableInput = ({
   };
 
   const commitValue = () => {
-    const valStr = localValue.replace(/,/g, '.').replace(/\s/g, '');
-    let num = parseFloat(valStr);
+    const parsed = parseNumericInput(localValue, { allowNegative });
+    let num = parsed ?? 0;
     if (!Number.isFinite(num)) num = 0;
     if (!allowNegative && num < 0) num = 0;
     if (isInteger) num = Math.round(num);

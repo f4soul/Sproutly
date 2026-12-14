@@ -6,6 +6,7 @@ import { useIncome } from '../../../context/IncomeContext';
 import { getOfficialTaxBrackets } from '../../../lib/constants';
 import { cn } from '../../../lib/utils';
 import { getPlural } from '../../../lib/helpers';
+import { sanitizeDecimalInput } from '../../../lib/numberInput';
 import { showToast } from '../../../lib/toast';
 import { useModalScrollLock } from '../../../lib/useModalScrollLock';
 import { TaxBracket } from '../../../types';
@@ -404,18 +405,21 @@ export function TaxBracketsSettings() {
                                       </div>
                                     ) : (
                                       <input
-                                        type="number"
-                                        min={0}
-                                        step={100000}
-                                        value={getFiniteLimit(bracket.limit)}
-                                        onChange={(e) =>
-                                          handleBracketChange(
-                                            editingYear,
-                                            index,
-                                            'limit',
-                                            Math.max(0, Number(e.target.value) || 0)
-                                          )
-                                        }
+                                        type="text"
+                                        inputMode="decimal"
+                                        value={getFiniteLimit(bracket.limit) === 0 ? '' : String(getFiniteLimit(bracket.limit))}
+                                        placeholder="0"
+                                        onChange={(e) => {
+                                          const res = sanitizeDecimalInput(e.target.value);
+                                          if (res) {
+                                            handleBracketChange(
+                                              editingYear,
+                                              index,
+                                              'limit',
+                                              Math.max(0, res.value ?? 0)
+                                            );
+                                          }
+                                        }}
                                         className="h-full w-full bg-transparent pl-3 pr-11 text-xs font-bold tabular-nums text-slate-950 dark:text-white outline-none transition-none"
                                       />
                                     )}
@@ -454,18 +458,21 @@ export function TaxBracketsSettings() {
                                   </div>
                                 ) : (
                                   <input
-                                    type="number"
-                                    min={0}
-                                    step={100000}
-                                    value={getFiniteLimit(bracket.limit)}
-                                    onChange={(e) =>
-                                      handleBracketChange(
-                                        editingYear,
-                                        index,
-                                        'limit',
-                                        Math.max(0, Number(e.target.value) || 0)
-                                      )
-                                    }
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={getFiniteLimit(bracket.limit) === 0 ? '' : String(getFiniteLimit(bracket.limit))}
+                                    placeholder="0"
+                                    onChange={(e) => {
+                                      const res = sanitizeDecimalInput(e.target.value);
+                                      if (res) {
+                                        handleBracketChange(
+                                          editingYear,
+                                          index,
+                                          'limit',
+                                          Math.max(0, res.value ?? 0)
+                                        );
+                                      }
+                                    }}
                                     className="h-11 w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 rounded-xl px-3 text-xs font-bold tabular-nums text-slate-950 dark:text-white outline-none transition-colors"
                                   />
                                 )}
@@ -478,18 +485,22 @@ export function TaxBracketsSettings() {
                                 </label>
                                 <div className="relative h-11">
                                   <input
-                                    type="number"
-                                    min={0}
-                                    max={100}
-                                    value={Math.round(bracket.rate * 100)}
-                                    onChange={(e) =>
-                                      handleBracketChange(
-                                        editingYear,
-                                        index,
-                                        'rate',
-                                        (parseFloat(e.target.value) || 0) / 100
-                                      )
-                                    }
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={Math.round(bracket.rate * 100) === 0 ? '' : String(Math.round(bracket.rate * 100))}
+                                    placeholder="0"
+                                    onChange={(e) => {
+                                      const res = sanitizeDecimalInput(e.target.value);
+                                      if (res) {
+                                        const pct = Math.min(100, Math.max(0, res.value ?? 0));
+                                        handleBracketChange(
+                                          editingYear,
+                                          index,
+                                          'rate',
+                                          pct / 100
+                                        );
+                                      }
+                                    }}
                                     className="h-11 w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 rounded-xl pl-3 pr-7 text-xs font-bold tabular-nums text-primary-600 dark:text-primary-400 outline-none transition-colors"
                                   />
                                   <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-[10px] pointer-events-none">

@@ -49,7 +49,7 @@ export function UpcomingEvents({
     <motion.div
       whileHover={{ y: -4 }}
       className={cn(
-        "w-full apple-card p-6 flex flex-col",
+        "w-full apple-card p-4 sm:p-5 flex flex-col",
         events.length > 0 && "min-h-[200px]",
       )}
     >

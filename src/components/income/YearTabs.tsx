@@ -39,19 +39,14 @@ export const YearTabs = ({
   onOpenColumns,
 }: YearTabsProps) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isDesktopMenuOpen, setIsDesktopMenuOpen] = useState(false);
   const [isYearDropdownOpen, setIsYearDropdownOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
-  const desktopMenuRef = useRef<HTMLDivElement>(null);
   const yearDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target as Node)) {
         setIsMobileMenuOpen(false);
-      }
-      if (desktopMenuRef.current && !desktopMenuRef.current.contains(event.target as Node)) {
-        setIsDesktopMenuOpen(false);
       }
       if (yearDropdownRef.current && !yearDropdownRef.current.contains(event.target as Node)) {
         setIsYearDropdownOpen(false);
@@ -108,7 +103,7 @@ export const YearTabs = ({
                   exit={{ opacity: 0, scale: 0.95, y: 5 }}
                   className="absolute top-full left-0 mt-2 w-32 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl rounded-2xl shadow-2xl border border-slate-200/60 dark:border-white/[0.08] z-50 flex flex-col p-1.5 gap-0.5 max-h-60 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
                 >
-                  {availableYears.map(year => (
+                  {[...availableYears].sort((a, b) => b - a).map(year => (
                     <button
                       key={year}
                       onClick={() => {

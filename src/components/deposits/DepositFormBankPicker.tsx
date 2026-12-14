@@ -1,6 +1,6 @@
 import React, { Fragment, useRef } from "react";
 import { Combobox, Transition } from "@headlessui/react";
-import { Landmark, X, ChevronDown, Check, Edit2, Trash2, Plus } from "lucide-react";
+import { Landmark, ChevronDown, Check, Edit2, Trash2, Plus } from "lucide-react";
 import { Bank, Deposit } from "../../types";
 import { DEFAULT_BANK_ICON } from "../../lib/banks";
 import { BankLogo } from "./BankLogo";

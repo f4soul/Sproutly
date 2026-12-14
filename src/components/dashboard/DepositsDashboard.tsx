@@ -1,8 +1,7 @@
-import React, { useMemo, Fragment, useState } from 'react';
-import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
-import { Listbox, Transition, Menu } from '@headlessui/react';
+import React, { useMemo, useState } from 'react';
 import { calculateIncomeByYears, calculateTax } from '../../lib/depositCalculations';
 import { getBankDetails } from '../../lib/banks';
+import { getPlural } from '../../lib/helpers';
 import { Deposit, TaxYearSettings, AppSettings } from '../../types';
 import { formatCurrency, cn } from '../../lib/utils';
 import { getExchangeRates, convertToRub, CurrencyRates } from '../../services/currency';
@@ -10,7 +9,6 @@ import { AnimatedCurrency } from '../ui/AnimatedCurrency';
 import { HandCoins, ShieldAlert, ReceiptRussianRuble, Landmark } from 'lucide-react';
 
 import { motion, AnimatePresence } from 'motion/react';
-import { db, syncWithFirebase } from '../../config/db';
 import { StatCard } from './StatCard';
 import { BankDetailsModal } from './BankDetailsModal';
 import { BankLogo } from '../deposits/BankLogo';
@@ -25,52 +23,65 @@ interface DashboardProps {
   isPrivate?: boolean;
 }
 
+interface BankSummary {
+  name: string;
+  income: number;
+  totalAmount: number;
+  depositCount: number;
+}
 
-
-export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearChange, appSettings, isPrivate = false }: DashboardProps) {
+export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPrivate = false }: DashboardProps) {
   const [selectedBank, setSelectedBank] = useState<string | null>(null);
-  const [bankLogoErrors, setBankLogoErrors] = useState<Record<string, boolean>>({});
   const [rates, setRates] = useState<CurrencyRates | null>(null);
 
   React.useEffect(() => {
     getExchangeRates().then(setRates);
   }, []);
 
-  const formatVal = (val: number, currency: string = 'RUB') => <span className="tabular-nums"><PrivacyBlur isPrivate={isPrivate}>{formatCurrency(val, currency)}</PrivacyBlur></span>;
+  const formatVal = (val: number, currency: string = 'RUB') => (
+    <span className="tabular-nums">
+      <PrivacyBlur isPrivate={isPrivate}>{formatCurrency(val, currency)}</PrivacyBlur>
+    </span>
+  );
 
-  const currentYearSettings = useMemo(() => 
-    taxSettings.find(s => Number(s.year) === Number(selectedYear)) || { year: Number(selectedYear), limit: 210000, ndflRate: 13 },
+  const currentYearSettings = useMemo(
+    () =>
+      taxSettings.find((s) => Number(s.year) === Number(selectedYear)) || {
+        year: Number(selectedYear),
+        limit: 210000,
+        ndflRate: 13,
+      },
     [taxSettings, selectedYear]
   );
 
-  const sortOrder = appSettings.bankSortOrder || 'desc';
-
   const stats = useMemo(() => {
     let totalIncome = 0;
-    const incomeByBank: Record<string, number> = {};
+    const bankMap: Record<string, BankSummary> = {};
+    const yearDeposits: { deposit: Deposit; yearIncomeRaw: number; yearIncomeRub: number }[] = [];
 
-    deposits.forEach(d => {
+    deposits.forEach((d) => {
       if (d.isArchived) return;
-      
-      const startDate = d.startDate ? new Date(d.startDate) : null;
-      const endDate = d.endDate ? new Date(d.endDate) : null;
-      
-      let isRelevant = false;
-      if (startDate && endDate) {
-        const startYear = startDate.getFullYear();
-        const endYear = endDate.getFullYear();
-        isRelevant = selectedYear >= startYear && selectedYear <= endYear;
-      } else {
-        isRelevant = true; // If no dates, consider it relevant
-      }
 
       const yearIncomes = calculateIncomeByYears(d);
-      const yearIncomeRaw = yearIncomes.find(yi => Number(yi.year) === Number(selectedYear))?.income || 0;
-      const yearIncome = convertToRub(yearIncomeRaw, d.currency || 'RUB', rates);
-      
-      if (isRelevant || yearIncome > 0) {
-        totalIncome += yearIncome;
-        incomeByBank[d.bank] = (incomeByBank[d.bank] || 0) + yearIncome;
+      const yearIncomeRaw = yearIncomes.find((yi) => Number(yi.year) === Number(selectedYear))?.income || 0;
+      const yearIncomeRub = convertToRub(yearIncomeRaw, d.currency || 'RUB', rates);
+
+      if (yearIncomeRaw > 0) {
+        totalIncome += yearIncomeRub;
+        yearDeposits.push({ deposit: d, yearIncomeRaw, yearIncomeRub });
+
+        const amountRub = convertToRub(d.amount || 0, d.currency || 'RUB', rates);
+        if (!bankMap[d.bank]) {
+          bankMap[d.bank] = {
+            name: d.bank,
+            income: 0,
+            totalAmount: 0,
+            depositCount: 0,
+          };
+        }
+        bankMap[d.bank].income += yearIncomeRub;
+        bankMap[d.bank].totalAmount += amountRub;
+        bankMap[d.bank].depositCount += 1;
       }
     });
 
@@ -82,83 +93,25 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
       { name: 'Облагаемый доход', value: taxableBase, color: '#f43f5e' },
     ];
 
-    const bankData = Object.entries(incomeByBank).map(([name, value]) => ({ name, value }));
+    const bankSummaries = Object.values(bankMap).sort((a, b) => b.income - a.income);
+    const bankData = bankSummaries.map((b) => ({ name: b.name, value: b.income }));
 
-    return { totalIncome, taxableBase, tax, chartData, bankData };
-  }, [deposits, selectedYear, currentYearSettings]);
-
-  const sortedBankData = useMemo(() => {
-    return [...stats.bankData].sort((a, b) => {
-      // Sort by earliest deposit date in that bank
-      const filterFn = (d: Deposit, bankName: string) => {
-        if (d.isArchived) return false;
-        if (d.bank !== bankName) return false;
-        if (!d.startDate || !d.endDate) return true;
-        const startDate = new Date(d.startDate);
-        const endDate = new Date(d.endDate);
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return false;
-        return Number(selectedYear) >= startDate.getFullYear() && Number(selectedYear) <= endDate.getFullYear();
-      };
-
-      const bankADeposits = deposits.filter(d => filterFn(d, a.name));
-      const bankBDeposits = deposits.filter(d => filterFn(d, b.name));
-      
-      const minDateA = bankADeposits.length > 0 ? Math.min(...bankADeposits.map(d => new Date(d.startDate).getTime())) : Infinity;
-      const minDateB = bankBDeposits.length > 0 ? Math.min(...bankBDeposits.map(d => new Date(d.startDate).getTime())) : Infinity;
-      
-      return sortOrder === 'desc' ? minDateB - minDateA : minDateA - minDateB;
-    });
-  }, [stats.bankData, sortOrder, deposits, selectedYear]);
+    return { totalIncome, taxableBase, tax, chartData, bankData, bankSummaries, yearDeposits };
+  }, [deposits, selectedYear, currentYearSettings, rates]);
 
   const selectedBankDeposits = useMemo(() => {
     if (!selectedBank) return [];
-    return deposits.filter(d => {
-      if (d.isArchived || d.bank !== selectedBank) return false;
-      const startDate = d.startDate ? new Date(d.startDate) : null;
-      const endDate = d.endDate ? new Date(d.endDate) : null;
-      let isRelevant = false;
-      if (startDate && endDate) {
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return false;
-        isRelevant = selectedYear >= startDate.getFullYear() && selectedYear <= endDate.getFullYear();
-      } else {
-        isRelevant = true;
-      }
-      const yearIncomes = calculateIncomeByYears(d);
-      const hasIncome = yearIncomes.some(yi => Number(yi.year) === Number(selectedYear) && yi.income > 0);
-      return isRelevant || hasIncome;
-    });
-  }, [deposits, selectedBank, selectedYear]);
-
-  const toggleSortOrder = async () => {
-    const newOrder = sortOrder === 'desc' ? 'asc' : 'desc';
-    await db.appSettings.update('main', { bankSortOrder: newOrder });
-    syncWithFirebase();
-  };
-
-  const years = useMemo(() => {
-    const yearsSet = new Set([new Date().getFullYear(), 2024, 2025]);
-    deposits.forEach(d => {
-      if (d.startDate) {
-        const startDate = new Date(d.startDate);
-        if (!isNaN(startDate.getTime())) {
-          yearsSet.add(startDate.getFullYear());
-        }
-      }
-      if (d.endDate) {
-        const endDate = new Date(d.endDate);
-        if (!isNaN(endDate.getTime())) {
-          yearsSet.add(endDate.getFullYear());
-        }
-      }
-    });
-    return Array.from(yearsSet).sort((a, b) => b - a);
-  }, [deposits]);
+    return stats.yearDeposits
+      .filter((item) => item.deposit.bank === selectedBank)
+      .sort((a, b) => b.yearIncomeRub - a.yearIncomeRub)
+      .map((item) => item.deposit);
+  }, [stats.yearDeposits, selectedBank]);
 
   const limitUsagePercent = Math.min(100, (stats.totalIncome / currentYearSettings.limit) * 100);
 
   return (
     <div 
-      className="space-y-6 md:space-y-8 max-w-6xl mx-auto" 
+      className="space-y-4 md:space-y-6 max-w-6xl mx-auto" 
       id="dashboard-content"
     >
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
@@ -168,7 +121,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
             title="Общий доход" 
             value={<PrivacyBlur isPrivate={isPrivate}><AnimatedCurrency value={stats.totalIncome} /></PrivacyBlur>} 
             icon={<HandCoins className="w-4 h-4 text-deposit-600" />}
-            description="Все проценты"
+            description={`Проценты за ${selectedYear}`}
             tooltip="Включает валютные вклады, конвертированные по курсу ЦБ РФ на сегодня."
           />
         </div>
@@ -202,12 +155,79 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
         </div>
       </div>
 
+      {/* Доход по банкам — сводка для сверки с ФНС */}
+      <motion.div whileHover={{ y: -4 }} className="apple-card p-4 sm:p-6 md:p-8 hover:shadow-xl transition-shadow duration-300">
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">
+            Доход по банкам · {selectedYear}
+          </h3>
+          {stats.bankSummaries.length > 0 && (
+            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest tabular-nums shrink-0">
+              {stats.bankSummaries.length} {getPlural(stats.bankSummaries.length, 'банк', 'банка', 'банков')}
+            </span>
+          )}
+        </div>
+
+        {stats.bankSummaries.length > 0 ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-2">
+            {stats.bankSummaries.map((bank) => {
+              const bankDetails = getBankDetails(bank.name);
+              return (
+                <button
+                  key={`bank-summary-${bank.name}`}
+                  type="button"
+                  onClick={() => setSelectedBank(bank.name)}
+                  className="w-full text-left flex items-center px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-deposit-500/30 dark:hover:border-deposit-500/30 gap-3 transition-all active:scale-[0.99] cursor-pointer"
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg bg-white dark:bg-slate-950 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 dark:border-slate-800 p-1 shadow-sm"
+                    style={{ backgroundColor: !bankDetails.logoUrl ? `${bankDetails.color}15` : undefined }}
+                  >
+                    {bankDetails.logoUrl ? (
+                      <BankLogo
+                        logoUrl={bankDetails.logoUrl}
+                        alt=""
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <span className="font-black text-[10px]" style={{ color: bankDetails.color }}>
+                        {bankDetails.logoText}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-3 mb-0.5">
+                      <span className="font-bold text-xs text-slate-950 dark:text-white truncate">{bank.name}</span>
+                      <span className="text-[11px] font-bold text-deposit-500 dark:text-deposit-400 shrink-0 tabular-nums">
+                        +{formatVal(bank.income)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center gap-3 text-[10px] text-slate-500 dark:text-slate-400">
+                      <span className="truncate">
+                        {formatVal(bank.totalAmount)} • {bank.depositCount} вкл.
+                      </span>
+                      <span className="shrink-0">Доход</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-slate-500 dark:text-slate-400 italic text-xs w-full text-center py-4">
+            Нет данных за {selectedYear} год
+          </p>
+        )}
+      </motion.div>
+
       <div 
-        className="grid grid-cols-1 xl:grid-cols-8 gap-4 md:gap-6"
+        className="grid grid-cols-1 xl:grid-cols-8 gap-4 md:gap-6 items-start xl:items-stretch"
       >
-        <div className="xl:col-span-5 apple-card p-4 sm:p-6 md:p-8 flex flex-col md:h-[480px] overflow-hidden hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
-          <div className="flex items-center justify-between mb-8 shrink-0">
-            <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">Использование лимита</h3>
+        <motion.div whileHover={{ y: -4 }} className="xl:col-span-5 apple-card p-4 sm:p-6 md:p-8 flex flex-col h-auto xl:h-full overflow-hidden hover:shadow-xl transition-shadow duration-300">
+          <div className="flex items-center justify-between min-h-6 mb-8 shrink-0">
+            <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">
+              Использование лимита · {selectedYear}
+            </h3>
             <span className={cn(
               "px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest shrink-0",
               limitUsagePercent >= 100 ? "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400" : "bg-deposit-50 text-deposit-600 dark:bg-deposit-500/10 dark:text-deposit-400"
@@ -216,7 +236,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
             </span>
           </div>
           
-          <div className="space-y-6 flex-1 flex flex-col min-h-0">
+          <div className="space-y-6 flex flex-col min-h-0">
             <div className="relative h-2 bg-slate-50 dark:bg-slate-800/50 rounded-full shrink-0">
               <motion.div 
                 initial={{ width: 0 }}
@@ -234,26 +254,17 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
               <span>{formatVal(currentYearSettings.limit)}</span>
             </div>
 
-            <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex-1 flex flex-col min-h-0">
+            <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex flex-col min-h-0">
               <div className="flex items-center justify-between mb-4 shrink-0">
                 <h4 className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                   <div className="w-1 h-3 bg-deposit-500 rounded-full" />
-                  Вклады, учитываемые в году
+                  Вклады, учитываемые в {selectedYear} году
                 </h4>
               </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 overflow-y-auto pr-2 custom-scrollbar flex-1 max-h-[240px] md:max-h-none min-h-0 content-start">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 overflow-y-auto -mr-2 pr-2 custom-scrollbar max-h-[236px] min-h-0 content-start">
                 <AnimatePresence mode="popLayout">
-                  {deposits.filter(d => {
-                    if (d.isArchived) return false;
-                    const yi = calculateIncomeByYears(d).find(y => Number(y.year) === Number(selectedYear));
-                    return !!yi && yi.income > 0;
-                  }).length > 0 ? deposits.filter(d => {
-                    if (d.isArchived) return false;
-                    const yi = calculateIncomeByYears(d).find(y => Number(y.year) === Number(selectedYear));
-                    return !!yi && yi.income > 0;
-                  }).map((deposit, idx) => {
+                  {stats.yearDeposits.length > 0 ? stats.yearDeposits.map(({ deposit, yearIncomeRaw }, idx) => {
                     const bankDetails = getBankDetails(deposit.bank);
-                    const yearIncome = calculateIncomeByYears(deposit).find(y => Number(y.year) === Number(selectedYear))?.income || 0;
                     return (
                       <div 
                         key={`dashboard-dep-${deposit.id || idx}-${idx}`}
@@ -261,9 +272,9 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
                       >
                         <div 
                           className="w-8 h-8 rounded-lg bg-white dark:bg-slate-950 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 dark:border-slate-800 p-1 shadow-sm"
-                          style={{ backgroundColor: (bankLogoErrors[deposit.bank] || !bankDetails.logoUrl) ? `${bankDetails.color}15` : undefined }}
+                          style={{ backgroundColor: !bankDetails.logoUrl ? `${bankDetails.color}15` : undefined }}
                         >
-                          {bankDetails.logoUrl && !bankLogoErrors[deposit.bank] ? (
+                          {bankDetails.logoUrl ? (
                             <BankLogo
                               logoUrl={bankDetails.logoUrl}
                               alt=""
@@ -278,10 +289,12 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-3 mb-0.5">
                             <span className="font-bold text-xs text-slate-950 dark:text-white truncate">{deposit.bank}</span>
-                            <span className="text-[11px] font-bold text-deposit-500 dark:text-deposit-400 shrink-0">+{formatVal(yearIncome)}</span>
+                            <span className="text-[11px] font-bold text-deposit-500 dark:text-deposit-400 shrink-0">
+                              +{formatVal(yearIncomeRaw, deposit.currency || 'RUB')}
+                            </span>
                           </div>
                           <div className="flex justify-between items-center text-[10px] text-slate-500 dark:text-slate-400">
-                            <span>{deposit.amount ? formatVal(deposit.amount) : formatVal(0)} • {deposit.rate}%</span>
+                            <span>{deposit.amount ? formatVal(deposit.amount, deposit.currency || 'RUB') : formatVal(0, deposit.currency || 'RUB')} • {deposit.rate}%</span>
                             {deposit.endDate && <span>до {new Date(deposit.endDate).toLocaleDateString('ru-RU')}</span>}
                           </div>
                         </div>
@@ -294,15 +307,17 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
               </div>
             </div>
           </div>
-        </div>
+        </motion.div>
 
-        <div className="xl:col-span-3 apple-card p-6 gap-6 md:p-8 flex flex-col h-auto xl:h-[480px] hover:shadow-xl hover:-translate-y-1 transition-all duration-300">
-          <div className="flex items-center justify-between shrink-0">
-            <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">Структура дохода</h3>
+        <motion.div whileHover={{ y: -4 }} className="xl:col-span-3 apple-card p-4 sm:p-6 md:p-8 gap-6 flex flex-col h-auto xl:h-full hover:shadow-xl transition-shadow duration-300">
+          <div className="flex items-center justify-between min-h-6 shrink-0">
+            <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">
+              Структура дохода · {selectedYear}
+            </h3>
           </div>
           
           {/* Desktop Neon Rings Chart */}
-          <div className="hidden xl:flex mt-auto items-center justify-center h-56 w-full relative shrink-0">
+          <div className="hidden xl:flex my-auto items-center justify-center h-56 w-full relative shrink-0">
             {(() => {
               const total = stats.chartData.reduce((sum, item) => sum + item.value, 0);
               if (total === 0) return (
@@ -311,7 +326,6 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
                 </div>
               );
               
-              // We'll show up to 6 rings to prevent overcrowding.
               const maxRings = 6;
               const displayData = stats.chartData.slice(0, maxRings);
               
@@ -358,7 +372,9 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
             })()}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none flex flex-col justify-center items-center">
               <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-[0.2em] mb-1 z-10">Всего</div>
-              <div className="text-[clamp(0.9rem,1vw,1.1rem)] font-bold text-slate-950 dark:text-white leading-tight break-words z-10"><span className="tabular-nums">{formatCurrency(stats.totalIncome)}</span></div>
+              <div className="text-[clamp(0.9rem,1vw,1.1rem)] font-bold text-slate-950 dark:text-white leading-tight break-words z-10">
+                {formatVal(stats.totalIncome)}
+              </div>
             </div>
           </div>
 
@@ -369,7 +385,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
                   <motion.div
                     key={item.name}
                     initial={{ width: 0 }}
-                    animate={{ width: `${(item.value / stats.totalIncome) * 100}%` }}
+                    animate={{ width: `${stats.totalIncome > 0 ? (item.value / stats.totalIncome) * 100 : 0}%` }}
                     transition={{ duration: 1, delay: idx * 0.2 }}
                     style={{ 
                       backgroundColor: item.color,
@@ -386,7 +402,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
             </div>
           </div>
 
-          <div className="space-y-3 xl:mt-auto overflow-y-auto custom-scrollbar min-h-0 shrink-0">
+          <div className="space-y-3 overflow-y-auto custom-scrollbar min-h-0 shrink-0">
             {stats.chartData.map(item => (
               <div key={item.name} className="flex items-center justify-between p-2 sm:p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 transition-all">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -397,7 +413,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
               </div>
             ))}
           </div>
-        </div>
+        </motion.div>
       </div>
 
       <BankDetailsModal 
@@ -406,6 +422,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, onYearC
         onClose={() => setSelectedBank(null)}
         bankData={stats.bankData}
         selectedBankDeposits={selectedBankDeposits}
+        isPrivate={isPrivate}
       />
     </div>
   );

@@ -32,9 +32,10 @@ export function StatCard({ title, value, icon, description, highlight, index, to
   }, []);
 
   return (
-    <div 
+    <motion.div
+      whileHover={{ y: -4 }}
       className={cn(
-        "apple-card p-4 sm:p-6 space-y-3 sm:space-y-4 group !overflow-visible",
+        "apple-card p-4 sm:p-5 md:p-6 space-y-3 sm:space-y-4 group !overflow-visible",
         highlight && "border-rose-500/30 dark:border-rose-500/20"
       )}
     >
@@ -88,6 +89,6 @@ export function StatCard({ title, value, icon, description, highlight, index, to
         </div>
         <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500 truncate">{description}</p>
       </div>
-    </div>
+    </motion.div>
   );
 }

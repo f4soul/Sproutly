@@ -6,6 +6,7 @@ import { ChartNoAxesCombined, ChevronDown, X, Calendar as CalendarIcon , Save } 
 import { InvestmentAsset, IISType } from "../../types";
 import { db, emitSyncEvent, syncWithFirebase } from "../../config/db";
 import { cn, maskDateInput } from "../../lib/utils";
+import { sanitizeDecimalInput } from "../../lib/numberInput";
 import { auth } from "../../config/firebase";
 import { motion, AnimatePresence } from "motion/react";
 import DatePicker, { registerLocale } from "react-datepicker";
@@ -158,24 +159,14 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
   };
 
   const handleAmountChange = (val: string, setter: (val: string) => void, field: keyof InvestmentAsset) => {
-    const formatted = val.replace(",", ".");
-    if (/^[0-9]*[.]?[0-9]*$/.test(formatted) || formatted === "") {
-      setter(formatted);
+    const res = sanitizeDecimalInput(val);
+    if (res) {
+      setter(res.display);
       setFormError(null);
-      if (formatted === "" || formatted === ".") {
-        setFormData((prev) => ({
-          ...prev,
-          [field]: field === "deductionsReceived" ? undefined : 0,
-        }));
-        return;
-      }
-      const parsed = Number(formatted);
-      if (Number.isFinite(parsed)) {
-        setFormData((prev) => ({
-          ...prev,
-          [field]: parsed,
-        }));
-      }
+      setFormData((prev) => ({
+        ...prev,
+        [field]: res.value ?? (field === "deductionsReceived" ? undefined : 0),
+      }));
     }
   };
 
