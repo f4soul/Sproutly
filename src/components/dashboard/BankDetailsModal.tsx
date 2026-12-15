@@ -54,10 +54,10 @@ export function BankDetailsModal({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 32, scale: 0.98, transition: { duration: 0.18, ease: 'easeInOut' } }}
                 transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.8 }}
-                className="bg-white dark:bg-slate-950 w-full max-w-md rounded-t-[32px] pointer-fine:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] pointer-fine:max-h-[90vh] pointer-events-auto transform-gpu will-change-[transform,opacity]"
+                className="bg-white dark:bg-slate-950 w-full max-w-md rounded-t-[2rem] rounded-b-none pointer-fine:rounded-[2.5rem] shadow-2xl overflow-hidden border border-slate-200/60 dark:border-white/[0.08] flex flex-col h-auto max-h-[90dvh] pointer-fine:max-h-[85vh] pointer-events-auto transform-gpu will-change-[transform,opacity]"
               >
                 {/* Header */}
-                <div className="px-6 py-5 sm:px-7 sm:py-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+                <div className="relative z-20 px-5 py-4 sm:px-7 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className="w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden p-1.5 shadow-sm shrink-0"
@@ -76,10 +76,10 @@ export function BankDetailsModal({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <Dialog.Title as="h3" className="text-lg font-bold leading-tight text-slate-950 dark:text-white truncate">
+                      <Dialog.Title as="h3" className="text-lg sm:text-xl font-bold tracking-tight leading-tight text-slate-950 dark:text-white truncate">
                         {selectedBank}
                       </Dialog.Title>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
                         Детализация за {selectedYear} год
                       </p>
                     </div>
@@ -88,14 +88,17 @@ export function BankDetailsModal({
                     type="button"
                     aria-label="Закрыть"
                     onClick={onClose}
-                    className="relative p-2 -mr-2 rounded-full hover:bg-slate-50 dark:hover:bg-white/5 text-slate-500 transition-colors cursor-pointer active:scale-90 shrink-0 after:content-[''] after:absolute after:-inset-1.5"
+                    className="w-9 h-9 shrink-0 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/5 text-slate-500 rounded-full transition-colors cursor-pointer active:scale-90 relative z-20 after:content-[''] after:absolute after:-inset-1.5"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
 
                 {/* Body */}
-                <div ref={modalBodyRef} className="p-5 sm:p-6 space-y-4 overflow-y-auto overscroll-contain custom-scrollbar [scrollbar-gutter:stable] shrink min-h-0">
+                <div
+                  ref={modalBodyRef}
+                  className="p-4 sm:p-6 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 space-y-4 overflow-y-auto overscroll-contain shrink min-h-0 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+                >
                   <div className="p-4 rounded-2xl bg-deposit-50 dark:bg-deposit-500/10 border border-deposit-200/60 dark:border-deposit-500/20">
                     <div className="text-[10px] font-bold text-deposit-600 dark:text-deposit-400 uppercase tracking-widest mb-1">
                       Итоговый доход за {selectedYear} год
@@ -143,17 +146,6 @@ export function BankDetailsModal({
                       })}
                     </div>
                   </div>
-                </div>
-
-                {/* Footer */}
-                <div className="shrink-0 px-5 sm:px-6 pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950">
-                  <button
-                    type="button"
-                    className="w-full sm:w-auto py-3 sm:py-2 sm:px-6 text-sm sm:text-xs font-bold uppercase tracking-wide rounded-xl bg-deposit-500 hover:bg-deposit-600 text-white shadow-[0_4px_16px_rgba(20,184,166,0.3)] hover:shadow-[0_4px_20px_rgba(20,184,166,0.4)] transition-all active:scale-95 cursor-pointer"
-                    onClick={onClose}
-                  >
-                    Закрыть
-                  </button>
                 </div>
               </motion.div>
             </Dialog.Panel>
