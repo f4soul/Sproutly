@@ -431,7 +431,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
   const cancelDeleteBankRef = useRef<HTMLButtonElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
   useModalScrollLock(true, modalBodyRef);
-  const { isKeyboardOpen, containerStyle: keyboardContainerStyle } = useKeyboardViewport(modalBodyRef, true);
+  const { isKeyboardOpen, containerStyle: keyboardContainerStyle, panelStyle: keyboardPanelStyle } = useKeyboardViewport(modalBodyRef, true);
 
   const confirmDeleteBank = async () => {
     if (!bankToDelete) return;
@@ -515,7 +515,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
-        className="fixed inset-y-0 right-0 left-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90 pointer-events-auto cursor-pointer"
+        className="fixed -inset-y-[30vh] right-0 left-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90 pointer-events-auto cursor-pointer"
         onClick={() => safeClose()}
         aria-hidden="true"
       />
@@ -539,12 +539,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
               stiffness: 380,
               mass: 0.8,
             }}
-            className={cn(
-              "bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto w-full max-w-xl pointer-events-auto transform-gpu will-change-[transform,opacity]",
-              isKeyboardOpen
-                ? "max-h-[calc(100%-env(safe-area-inset-top,0px)-8px)]"
-                : "max-h-[90dvh] sm:max-h-[90vh]"
-            )}
+            style={keyboardPanelStyle}
+            className="bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] w-full max-w-xl pointer-events-auto transform-gpu will-change-[transform,opacity]"
           >
             <div
               className={cn(

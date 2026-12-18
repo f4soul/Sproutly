@@ -2,8 +2,8 @@ import { useEffect, useState, useMemo, RefObject, CSSProperties } from 'react';
 
 interface KeyboardViewportState {
   isKeyboardOpen: boolean;
+  keyboardInset: number;
   viewportHeight: number | null;
-  viewportOffsetTop: number;
 }
 
 const KEYBOARD_HEIGHT_THRESHOLD = 120;
@@ -29,8 +29,8 @@ function scrollFocusedElementIntoContainer(container: HTMLElement | null) {
   const targetRect = (fieldWrapper && container.contains(fieldWrapper) ? fieldWrapper : active).getBoundingClientRect();
 
   // Keep a comfortable vertical margin inside the scrollable body so label + input + iOS paste popover stay visible
-  const topPadding = 16;
-  const bottomPadding = 24;
+  const topPadding = 12;
+  const bottomPadding = 20;
   const isAbove = targetRect.top < containerRect.top + topPadding;
   const isBelow = targetRect.bottom > containerRect.bottom - bottomPadding;
 
@@ -46,8 +46,11 @@ function scrollFocusedElementIntoContainer(container: HTMLElement | null) {
 
 /**
  * Adapts bottom-sheet modal forms to the mobile virtual keyboard (iOS Safari / PWA & Android):
- * 1. Tracks `window.visualViewport` height & offsetTop so the modal stays strictly inside the visible area above the keyboard.
- * 2. Signals `isKeyboardOpen` so headers and footers can compact and drop redundant safe-area-bottom padding while typing.
+ * 1. Keeps the modal wrapper anchored to the bottom (`inset-y-0` + `paddingBottom` instead of `bottom: auto`)
+ *    and bounds the panel height via `panelStyle.maxHeight` so the header never clips above the Dynamic Island
+ *    and the sheet never floats in mid-air while the keyboard dismisses.
+ * 2. Immediately resets keyboard mode on `focusout` (after 1 animation frame so input-to-input jumps don't flicker),
+ *    preventing the iOS `visualViewport.resize` lag from leaving a gap above the closing keyboard.
  * 3. Smoothly centers the focused input inside `scrollContainerRef` so it never hides behind the modal footer.
  */
 export function useKeyboardViewport(
@@ -56,8 +59,8 @@ export function useKeyboardViewport(
 ) {
   const [state, setState] = useState<KeyboardViewportState>({
     isKeyboardOpen: false,
+    keyboardInset: 0,
     viewportHeight: null,
-    viewportOffsetTop: 0,
   });
 
   useEffect(() => {
@@ -66,6 +69,15 @@ export function useKeyboardViewport(
     const vv = window.visualViewport;
     let baselineHeight = Math.max(window.innerHeight, vv.height);
     let scrollTimer: number | null = null;
+    let focusOutRaf: number | null = null;
+
+    const resetState = () => {
+      setState((prev) =>
+        prev.isKeyboardOpen || prev.keyboardInset !== 0 || prev.viewportHeight !== null
+          ? { isKeyboardOpen: false, keyboardInset: 0, viewportHeight: null }
+          : prev
+      );
+    };
 
     const scheduleCenterFocused = (delayMs: number = 60) => {
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
@@ -78,9 +90,7 @@ export function useKeyboardViewport(
       // Only treat virtual keyboard resizing on narrow/touch viewports
       const isNarrowViewport = window.innerWidth < 640 || window.matchMedia('(pointer: coarse)').matches;
       if (!isNarrowViewport) {
-        setState((prev) =>
-          prev.isKeyboardOpen ? { isKeyboardOpen: false, viewportHeight: null, viewportOffsetTop: 0 } : prev
-        );
+        resetState();
         return;
       }
 
@@ -88,37 +98,50 @@ export function useKeyboardViewport(
         baselineHeight = vv.height;
       }
 
+      const activeIsInput = isTextInputElement(document.activeElement);
+      if (!activeIsInput) {
+        // Never keep keyboard mode active once focus leaves text inputs —
+        // prevents the sheet from hovering above the keyboard while iOS animates dismissal.
+        resetState();
+        return;
+      }
+
       const referenceHeight = Math.max(window.innerHeight, baselineHeight);
       const heightDelta = referenceHeight - vv.height;
-      const activeIsInput = isTextInputElement(document.activeElement);
-      const keyboardOpen = heightDelta > KEYBOARD_HEIGHT_THRESHOLD && (activeIsInput || heightDelta > 180);
+      const keyboardOpen = heightDelta > KEYBOARD_HEIGHT_THRESHOLD;
 
       if (keyboardOpen) {
         const nextHeight = Math.round(vv.height);
-        const nextOffsetTop = Math.max(0, Math.round(vv.offsetTop));
+        // Distance between layout viewport bottom and visual viewport bottom:
+        // - On iOS (layout viewport stays tall): equals exact keyboard height minus any visualViewport pan.
+        // - On Android (layout viewport resizes with keyboard): equals 0, avoiding double bottom padding.
+        const nextInset = Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height)));
+
         setState((prev) => {
           if (
             prev.isKeyboardOpen &&
-            prev.viewportHeight === nextHeight &&
-            prev.viewportOffsetTop === nextOffsetTop
+            prev.keyboardInset === nextInset &&
+            prev.viewportHeight === nextHeight
           ) {
             return prev;
           }
           return {
             isKeyboardOpen: true,
+            keyboardInset: nextInset,
             viewportHeight: nextHeight,
-            viewportOffsetTop: nextOffsetTop,
           };
         });
         scheduleCenterFocused(80);
       } else {
-        setState((prev) =>
-          prev.isKeyboardOpen ? { isKeyboardOpen: false, viewportHeight: null, viewportOffsetTop: 0 } : prev
-        );
+        resetState();
       }
     };
 
     const handleFocusIn = (e: FocusEvent) => {
+      if (focusOutRaf !== null) {
+        window.cancelAnimationFrame(focusOutRaf);
+        focusOutRaf = null;
+      }
       const container = scrollContainerRef?.current;
       if (!container || !(e.target instanceof Node) || !container.contains(e.target)) return;
       if (isTextInputElement(e.target as Element)) {
@@ -127,8 +150,21 @@ export function useKeyboardViewport(
       }
     };
 
-    const handleFocusOut = () => {
-      window.setTimeout(syncViewport, 120);
+    const handleFocusOut = (e: FocusEvent) => {
+      // If focus is moving directly to another text input, keep keyboard mode seamless
+      if (isTextInputElement(e.relatedTarget as Element | null)) return;
+
+      if (focusOutRaf !== null) window.cancelAnimationFrame(focusOutRaf);
+      focusOutRaf = window.requestAnimationFrame(() => {
+        focusOutRaf = null;
+        if (!isTextInputElement(document.activeElement)) {
+          resetState();
+          // Nudge iOS WebKit to clear any residual visualViewport pan without changing page scrollY
+          if (vv.offsetTop > 0) {
+            window.scrollTo(window.scrollX, window.scrollY);
+          }
+        }
+      });
     };
 
     vv.addEventListener('resize', syncViewport);
@@ -139,6 +175,7 @@ export function useKeyboardViewport(
 
     return () => {
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+      if (focusOutRaf !== null) window.cancelAnimationFrame(focusOutRaf);
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
       document.removeEventListener('focusin', handleFocusIn);
@@ -147,16 +184,22 @@ export function useKeyboardViewport(
   }, [enabled, scrollContainerRef]);
 
   const containerStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!state.isKeyboardOpen || state.keyboardInset <= 0) return undefined;
+    return {
+      paddingBottom: `${state.keyboardInset}px`,
+    };
+  }, [state.isKeyboardOpen, state.keyboardInset]);
+
+  const panelStyle = useMemo<CSSProperties | undefined>(() => {
     if (!state.isKeyboardOpen || state.viewportHeight === null) return undefined;
     return {
-      top: `${state.viewportOffsetTop}px`,
-      height: `${state.viewportHeight}px`,
-      bottom: 'auto',
+      maxHeight: `calc(${state.viewportHeight}px - env(safe-area-inset-top, 0px) - 8px)`,
     };
-  }, [state.isKeyboardOpen, state.viewportHeight, state.viewportOffsetTop]);
+  }, [state.isKeyboardOpen, state.viewportHeight]);
 
   return {
     isKeyboardOpen: state.isKeyboardOpen,
     containerStyle,
+    panelStyle,
   };
 }

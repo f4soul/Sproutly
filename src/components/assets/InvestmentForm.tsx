@@ -55,7 +55,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
   const currencyButtonRef = useRef<HTMLDivElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
   useModalScrollLock(true, modalBodyRef);
-  const { isKeyboardOpen, containerStyle: keyboardContainerStyle } = useKeyboardViewport(modalBodyRef, true);
+  const { isKeyboardOpen, containerStyle: keyboardContainerStyle, panelStyle: keyboardPanelStyle } = useKeyboardViewport(modalBodyRef, true);
   const [formData, setFormData] = useState<Partial<InvestmentAsset>>(
     assetToEdit || {
       name: "",
@@ -179,7 +179,7 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
-        className="fixed inset-y-0 right-0 left-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90 pointer-events-auto cursor-pointer"
+        className="fixed -inset-y-[30vh] right-0 left-0 md:left-68 bg-slate-950/60 dark:bg-slate-950/90 pointer-events-auto cursor-pointer"
         onClick={() => safeClose()}
         aria-hidden="true"
       />
@@ -193,12 +193,8 @@ export function InvestmentForm({ onClose, assetToEdit }: InvestmentFormProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 32, scale: 0.98, transition: { duration: 0.18, ease: "easeInOut" } }}
             transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-            className={cn(
-              "w-full max-w-xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto relative transform-gpu will-change-[transform,opacity]",
-              isKeyboardOpen
-                ? "max-h-[calc(100%-env(safe-area-inset-top,0px)-8px)]"
-                : "max-h-[90dvh] sm:max-h-[90vh]"
-            )}
+            style={keyboardPanelStyle}
+            className="w-full max-w-xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] relative transform-gpu will-change-[transform,opacity]"
           >
             <div
               className={cn(
