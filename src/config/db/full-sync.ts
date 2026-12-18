@@ -396,7 +396,19 @@ export async function syncWithFirebase() {
                 const localDepUpdate = deposit.updatedAt || Date.now();
                 if (localDepUpdate > remoteDepUpdate) {
                   await setDoc(doc(firestore, path, firestoreDocId), stripUndefined({
-                    ...data, formula: data.formula || 'simple_days', currency: (data.currency === '₽' ? 'RUB' : (data.currency || 'RUB')), rate: data.rate || 0, amount: data.amount || 0, bank: data.bank || 'Unknown', userId: user.uid, isDeleted: deleteField(), updatedAt: localDepUpdate
+                    ...data,
+                    formula: data.formula || 'simple_days',
+                    currency: (data.currency === '₽' ? 'RUB' : (data.currency || 'RUB')),
+                    rate: data.rate || 0,
+                    amount: data.amount || 0,
+                    bank: data.bank || 'Unknown',
+                    factIncome: data.factIncome ?? deleteField(),
+                    historicalIncome: data.historicalIncome ?? deleteField(),
+                    lastAmountUpdate: data.lastAmountUpdate ?? deleteField(),
+                    endDate: data.endDate ?? deleteField(),
+                    userId: user.uid,
+                    isDeleted: deleteField(),
+                    updatedAt: localDepUpdate
                   }), { merge: true });
                 }
               } catch (error) {

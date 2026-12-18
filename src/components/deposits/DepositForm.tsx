@@ -35,9 +35,10 @@ import {
   DEFAULT_BANK_ICON,
   syncCustomBanksCache,
 } from "../../lib/banks";
-import { calculateIncome } from "../../lib/depositCalculations";
+import { applySavingsAccountSnapshot } from "../../lib/depositCalculations";
 import { getExchangeRates, getCachedExchangeRates, convertToRub, CurrencyRates } from "../../services/currency";
 import { formatCurrency } from "../../lib/taxCalculator";
+import { showToast } from "../../lib/toast";
 
 import { DepositFormBankPicker } from "./DepositFormBankPicker";
 import { DepositFormFormulaSelect } from "./DepositFormFormulaSelect";
@@ -46,6 +47,7 @@ import { ClearButton } from "../ui/ClearButton";
 import { StepperButton } from "../ui/StepperButton";
 import { useSafeModalClose } from "../../hooks/useSafeModalClose";
 import { useModalScrollLock } from "../../lib/useModalScrollLock";
+import { useKeyboardViewport } from "../../lib/useKeyboardViewport";
 
 registerLocale("ru", ru);
 
@@ -429,6 +431,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
   const cancelDeleteBankRef = useRef<HTMLButtonElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
   useModalScrollLock(true, modalBodyRef);
+  const { isKeyboardOpen, containerStyle: keyboardContainerStyle } = useKeyboardViewport(modalBodyRef, true);
 
   const confirmDeleteBank = async () => {
     if (!bankToDelete) return;
@@ -479,33 +482,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
         } as Deposit;
 
         if (deposit?.id) {
-          if (
-            dataToSave.formula === 'daily_balance' && 
-            (deposit.amount !== dataToSave.amount || deposit.rate !== dataToSave.rate)
-          ) {
-            // "Bank style" math: snapshot the accrued income up to today, freeze it,
-            // and start calculating new income from today for the new balance/rate.
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-
-            const oldEndDate = deposit.endDate ? new Date(deposit.endDate) : new Date();
-            oldEndDate.setHours(0, 0, 0, 0);
-
-            // Only snap if today is before maturation, otherwise the full income is already earned
-            if (today < oldEndDate && Number(dataToSave.amount) > 0) {
-              // Calculate income earned *exactly* up to today using the old parameters
-              const originalIncomeUpToToday = calculateIncome({
-                ...deposit,
-                endDate: today,
-                factIncome: undefined
-              });
-
-              dataToSave.historicalIncome = originalIncomeUpToToday;
-              dataToSave.lastAmountUpdate = today.getTime();
-            }
-          }
-
-          await db.deposits.put({ ...dataToSave, id: deposit.id });
+          const snappedDeposit = applySavingsAccountSnapshot(deposit, dataToSave);
+          await db.deposits.put({ ...snappedDeposit, id: deposit.id });
         } else {
           const newId =
             typeof crypto !== "undefined" && crypto.randomUUID
@@ -517,7 +495,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
         syncWithFirebase().catch(logger.error);
       } catch (err) {
         logger.error("Error saving deposit:", err);
-        alert("Ошибка при сохранении вклада");
+        showToast("Ошибка при сохранении вклада", "error");
         throw err;
       }
     });
@@ -541,7 +519,10 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
         onClick={() => safeClose()}
         aria-hidden="true"
       />
-      <div className="fixed inset-y-0 right-0 left-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none z-10">
+      <div
+        style={keyboardContainerStyle}
+        className="fixed inset-y-0 right-0 left-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none z-10"
+      >
         <Dialog.Panel as={Fragment}>
           <motion.div
             initial={{ opacity: 0, y: 48, scale: 0.98 }}
@@ -558,9 +539,19 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
               stiffness: 380,
               mass: 0.8,
             }}
-            className="bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] w-full max-w-xl pointer-events-auto transform-gpu will-change-[transform,opacity]"
+            className={cn(
+              "bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto w-full max-w-xl pointer-events-auto transform-gpu will-change-[transform,opacity]",
+              isKeyboardOpen
+                ? "max-h-[calc(100%-env(safe-area-inset-top,0px)-8px)]"
+                : "max-h-[90dvh] sm:max-h-[90vh]"
+            )}
           >
-            <div className="px-6 py-5 sm:px-8 sm:py-6 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 shrink-0">
+            <div
+              className={cn(
+                "border-b border-slate-200 dark:border-slate-800 flex flex-col shrink-0",
+                isKeyboardOpen ? "px-5 py-3 gap-1" : "px-6 py-5 sm:px-8 sm:py-6 gap-3"
+              )}
+            >
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3">
@@ -569,15 +560,20 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                     </div>
                     {deposit ? "Редактировать вклад" : "Новый вклад"}
                   </h3>
-                  <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">
-                    Заполните данные для точного расчета налога
-                  </p>
+                  {!isKeyboardOpen && (
+                    <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">
+                      Заполните данные для точного расчета налога
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={() => safeClose()}
                   aria-label="Закрыть"
-                  className="relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-all active:scale-90 cursor-pointer -mt-2 -mr-2 sm:-mr-2 after:content-[''] after:absolute after:-inset-1.5"
+                  className={cn(
+                    "relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-all active:scale-90 cursor-pointer -mr-2 sm:-mr-2 after:content-[''] after:absolute after:-inset-1.5",
+                    !isKeyboardOpen && "-mt-2"
+                  )}
                 >
                   <X className="w-5 h-5 text-slate-500" />
                 </button>
@@ -1124,11 +1120,21 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
               </div>
             </div>
           </div>
-          <div className="shrink-0 px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20">
+          <div
+            className={cn(
+              "shrink-0 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20",
+              isKeyboardOpen
+                ? "px-4 py-2.5"
+                : "px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6"
+            )}
+          >
               <button
                 type="button"
                 onClick={() => safeClose()}
-                className="flex-1 sm:flex-none sm:w-auto py-3.5 sm:py-2 sm:px-5 text-sm sm:text-xs font-bold text-slate-600 dark:text-slate-300 sm:text-slate-500 sm:dark:text-slate-400 bg-white/50 dark:bg-slate-800/80 sm:bg-transparent sm:dark:bg-transparent hover:bg-white dark:hover:bg-slate-700 sm:hover:bg-slate-200/50 sm:dark:hover:bg-slate-800 rounded-xl transition-all active:scale-95 border border-slate-200 dark:border-slate-700/50 sm:border-transparent sm:dark:border-transparent shadow-sm sm:shadow-none uppercase tracking-wide"
+                className={cn(
+                  "flex-1 sm:flex-none sm:w-auto sm:py-2 sm:px-5 text-sm sm:text-xs font-bold text-slate-600 dark:text-slate-300 sm:text-slate-500 sm:dark:text-slate-400 bg-white/50 dark:bg-slate-800/80 sm:bg-transparent sm:dark:bg-transparent hover:bg-white dark:hover:bg-slate-700 sm:hover:bg-slate-200/50 sm:dark:hover:bg-slate-800 rounded-xl transition-all active:scale-95 border border-slate-200 dark:border-slate-700/50 sm:border-transparent sm:dark:border-transparent shadow-sm sm:shadow-none uppercase tracking-wide",
+                  isKeyboardOpen ? "py-2.5" : "py-3.5"
+                )}
               >
                 Отмена
               </button>
@@ -1138,12 +1144,14 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                 disabled={
                   isSubmitting ||
                   !formData.bank ||
-                  !formData.amount ||
+                  (!(deposit && (formData.formula === "daily_balance" || formData.formula === "min_balance") && amountStr.trim() !== "" && typeof formData.amount === "number" && formData.amount >= 0) &&
+                    !formData.amount) ||
                   !formData.rate ||
                   !formData.startDate
                 }
                 className={cn(
-                  "flex-1 sm:flex-none sm:w-auto py-3.5 sm:py-2 sm:px-6 flex items-center justify-center gap-2 text-sm sm:text-xs font-bold text-white bg-deposit-500 hover:bg-deposit-600 sm:hover:scale-[1.02] rounded-xl transition-all shadow-[0_4px_16px_rgba(20,184,166,0.3)] hover:shadow-[0_4px_20px_rgba(20,184,166,0.4)] active:scale-95 uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-none disabled:active:scale-100 disabled:hover:scale-100",
+                  "flex-1 sm:flex-none sm:w-auto sm:py-2 sm:px-6 flex items-center justify-center gap-2 text-sm sm:text-xs font-bold text-white bg-deposit-500 hover:bg-deposit-600 sm:hover:scale-[1.02] rounded-xl transition-all shadow-[0_4px_16px_rgba(20,184,166,0.3)] hover:shadow-[0_4px_20px_rgba(20,184,166,0.4)] active:scale-95 uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-none disabled:active:scale-100 disabled:hover:scale-100",
+                  isKeyboardOpen ? "py-2.5" : "py-3.5",
                   isSubmitting && "opacity-70 pointer-events-none"
                 )}
               >

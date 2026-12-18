@@ -37,6 +37,7 @@ import {
 import { formatCurrency } from "../../lib/taxCalculator";
 import { useSafeModalClose } from "../../hooks/useSafeModalClose";
 import { useModalScrollLock } from "../../lib/useModalScrollLock";
+import { useKeyboardViewport } from "../../lib/useKeyboardViewport";
 
 registerLocale("ru", ru);
 
@@ -53,6 +54,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
   const comboboxRef = useRef<HTMLDivElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
   useModalScrollLock(true, modalBodyRef);
+  const { isKeyboardOpen, containerStyle: keyboardContainerStyle } = useKeyboardViewport(modalBodyRef, true);
 
   const initialLegacy = assetToEdit && !assetToEdit.purchaseRate
     ? extractLegacyPurchaseRate(assetToEdit.comment)
@@ -363,16 +365,29 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
         onClick={() => safeClose()}
         aria-hidden="true"
       />
-      <div className="fixed inset-y-0 right-0 left-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none z-10">
+      <div
+        style={keyboardContainerStyle}
+        className="fixed inset-y-0 right-0 left-0 md:left-68 flex items-end sm:items-center justify-center p-0 sm:p-4 pointer-events-none z-10"
+      >
         <Dialog.Panel as={Fragment}>
           <motion.div
             initial={{ opacity: 0, y: 48, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 32, scale: 0.98, transition: { duration: 0.18, ease: "easeInOut" } }}
             transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
-            className="w-full max-w-xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] relative transform-gpu will-change-[transform,opacity]"
+            className={cn(
+              "w-full max-w-xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto relative transform-gpu will-change-[transform,opacity]",
+              isKeyboardOpen
+                ? "max-h-[calc(100%-env(safe-area-inset-top,0px)-8px)]"
+                : "max-h-[90dvh] sm:max-h-[90vh]"
+            )}
           >
-            <div className="px-6 py-5 sm:px-8 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-4 relative z-10 shrink-0">
+            <div
+              className={cn(
+                "border-b border-slate-200 dark:border-slate-800 flex flex-col relative z-10 shrink-0",
+                isKeyboardOpen ? "px-5 py-3 gap-1" : "px-6 py-5 sm:px-8 sm:py-5 gap-4"
+              )}
+            >
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3">
@@ -381,9 +396,19 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     </div>
                     {assetToEdit ? "Редактировать крипту" : "Новый криптоактив"}
                   </h3>
-                  <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">Информация об активе в портфеле</p>
+                  {!isKeyboardOpen && (
+                    <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">Информация об активе в портфеле</p>
+                  )}
                 </div>
-                <button type="button" onClick={() => safeClose()} aria-label="Закрыть" className="p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-all active:scale-90 cursor-pointer -mt-4 -mr-2 sm:-mr-4 relative z-20 after:content-[''] after:absolute after:-inset-1.5">
+                <button
+                  type="button"
+                  onClick={() => safeClose()}
+                  aria-label="Закрыть"
+                  className={cn(
+                    "p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-all active:scale-90 cursor-pointer -mr-2 sm:-mr-4 relative z-20 after:content-[''] after:absolute after:-inset-1.5",
+                    !isKeyboardOpen && "-mt-4"
+                  )}
+                >
                   <X className="w-5 h-5 text-slate-500" />
                 </button>
               </div>
@@ -726,11 +751,21 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   </p>
                 )}
               </div>
-              <div className="shrink-0 px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20">
+              <div
+                className={cn(
+                  "shrink-0 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20",
+                  isKeyboardOpen
+                    ? "px-4 py-2.5"
+                    : "px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6"
+                )}
+              >
                 <button
                   type="button"
                   onClick={() => safeClose()}
-                  className="flex-1 sm:flex-none sm:w-auto py-3.5 sm:py-2 sm:px-5 text-sm sm:text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 sm:text-slate-500 sm:dark:text-slate-400 bg-white/50 dark:bg-slate-800/80 sm:bg-transparent sm:dark:bg-transparent hover:bg-white dark:hover:bg-slate-700 sm:hover:bg-slate-200/50 sm:dark:hover:bg-slate-800 rounded-xl transition-all active:scale-95 border border-slate-200 dark:border-slate-700/50 sm:border-transparent sm:dark:border-transparent shadow-sm sm:shadow-none"
+                  className={cn(
+                    "flex-1 sm:flex-none sm:w-auto sm:py-2 sm:px-5 text-sm sm:text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 sm:text-slate-500 sm:dark:text-slate-400 bg-white/50 dark:bg-slate-800/80 sm:bg-transparent sm:dark:bg-transparent hover:bg-white dark:hover:bg-slate-700 sm:hover:bg-slate-200/50 sm:dark:hover:bg-slate-800 rounded-xl transition-all active:scale-95 border border-slate-200 dark:border-slate-700/50 sm:border-transparent sm:dark:border-transparent shadow-sm sm:shadow-none",
+                    isKeyboardOpen ? "py-2.5" : "py-3.5"
+                  )}
                 >
                   Отмена
                 </button>
@@ -738,7 +773,8 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   type="submit"
                   disabled={isSubmitting}
                   className={cn(
-                    "flex-1 sm:flex-none sm:w-auto py-3.5 sm:py-2 sm:px-6 flex items-center justify-center gap-2 text-sm sm:text-xs font-bold uppercase tracking-wide text-white bg-amber-500 hover:bg-amber-600 sm:hover:scale-[1.02] rounded-xl transition-all shadow-[0_4px_16px_rgba(245,158,11,0.3)] hover:shadow-[0_4px_20px_rgba(245,158,11,0.4)] active:scale-95",
+                    "flex-1 sm:flex-none sm:w-auto sm:py-2 sm:px-6 flex items-center justify-center gap-2 text-sm sm:text-xs font-bold uppercase tracking-wide text-white bg-amber-500 hover:bg-amber-600 sm:hover:scale-[1.02] rounded-xl transition-all shadow-[0_4px_16px_rgba(245,158,11,0.3)] hover:shadow-[0_4px_20px_rgba(245,158,11,0.4)] active:scale-95",
+                    isKeyboardOpen ? "py-2.5" : "py-3.5",
                     isSubmitting && "opacity-70 pointer-events-none"
                   )}
                 >

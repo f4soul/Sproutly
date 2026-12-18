@@ -611,7 +611,13 @@ export function DepositList({ deposits, selectedYear, isPrivate = false, isOuter
         </div>
 
         {/* Mobile & Portrait Tablet Cards */}
-        <div className="block lg:hidden">
+        <div
+          className={cn(
+            "block lg:hidden",
+            filteredDeposits.length > 0 &&
+              "pb-[calc(env(safe-area-inset-bottom,0px)+80px)] md:pb-[calc(env(safe-area-inset-bottom,0px)+96px)]"
+          )}
+        >
           <div className="flex flex-col bg-white dark:bg-slate-950 rounded-card border border-slate-200 dark:border-slate-800 shadow-card dark:shadow-card-dark overflow-hidden">
             {filteredDeposits.length > 0 ? filteredDeposits.map((deposit, index) => (
               <DepositCard 

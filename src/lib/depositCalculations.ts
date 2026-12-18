@@ -182,21 +182,35 @@ function calculateExactCompoundInterest(amount: number, rate: number, startDate:
   return balance - amount;
 }
 
-export function calculateIncome(deposit: Deposit): number {
+export function isSavingsFormula(formula?: Deposit['formula']): boolean {
+  return formula === 'daily_balance' || formula === 'min_balance';
+}
+
+function normalizeStartOfDay(date: Date | number | string): Date {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+export function calculateIncome(deposit: Deposit, referenceDate: Date = new Date()): number {
   if (deposit.factIncome !== undefined && deposit.factIncome !== null) {
     return deposit.factIncome;
   }
   
   if (!deposit.startDate) return 0;
   
-  const originalStartDate = new Date(deposit.startDate);
-  originalStartDate.setHours(0, 0, 0, 0);
+  const originalStartDate = normalizeStartOfDay(deposit.startDate);
 
-  const calcStartDate = deposit.lastAmountUpdate ? new Date(deposit.lastAmountUpdate) : originalStartDate;
-  calcStartDate.setHours(0, 0, 0, 0);
+  let calcStartDate = deposit.lastAmountUpdate
+    ? normalizeStartOfDay(deposit.lastAmountUpdate)
+    : originalStartDate;
+  if (calcStartDate < originalStartDate) {
+    calcStartDate = originalStartDate;
+  }
 
-  const endDate = deposit.endDate ? new Date(deposit.endDate) : new Date();
-  endDate.setHours(0, 0, 0, 0);
+  const endDate = deposit.endDate
+    ? normalizeStartOfDay(deposit.endDate)
+    : normalizeStartOfDay(referenceDate);
   
   const historical = deposit.historicalIncome || 0;
 
@@ -223,50 +237,166 @@ export function calculateIncome(deposit: Deposit): number {
   return historical + currentIncome;
 }
 
+/**
+ * Applies "bank-style" balance/rate snapshot when editing a savings account
+ * (`daily_balance` or `min_balance`), freezing accrued interest up to `referenceDate`
+ * so changing the balance or rate never recalculates past days retroactively.
+ * Works for both indefinite (`endDate == null`) and fixed-term savings accounts.
+ */
+export function applySavingsAccountSnapshot(
+  previousDeposit: Deposit,
+  nextDeposit: Deposit,
+  referenceDate: Date = new Date()
+): Deposit {
+  const wasSavings = isSavingsFormula(previousDeposit.formula);
+  const isNowSavings = isSavingsFormula(nextDeposit.formula);
+
+  // If formula is not a savings account or just switched to savings from a fixed deposit, clear stale snapshots
+  if (!isNowSavings || !wasSavings) {
+    return {
+      ...nextDeposit,
+      historicalIncome: undefined,
+      lastAmountUpdate: undefined,
+    };
+  }
+
+  const result: Deposit = { ...nextDeposit };
+  const today = normalizeStartOfDay(referenceDate);
+  const prevStart = previousDeposit.startDate ? normalizeStartOfDay(previousDeposit.startDate) : null;
+  const nextStart = nextDeposit.startDate ? normalizeStartOfDay(nextDeposit.startDate) : null;
+
+  // If user moved startDate past an existing snapshot, clear the invalid snapshot
+  if (
+    nextStart &&
+    !isNaN(nextStart.getTime()) &&
+    result.lastAmountUpdate &&
+    nextStart.getTime() > result.lastAmountUpdate
+  ) {
+    result.historicalIncome = undefined;
+    result.lastAmountUpdate = undefined;
+  }
+
+  const amountOrRateChanged =
+    previousDeposit.amount !== nextDeposit.amount || previousDeposit.rate !== nextDeposit.rate;
+
+  if (!amountOrRateChanged) {
+    return result;
+  }
+
+  // If user explicitly edited startDate together with amount/rate, don't freeze against the old startDate
+  const startDateUnchanged =
+    prevStart !== null &&
+    nextStart !== null &&
+    !isNaN(prevStart.getTime()) &&
+    !isNaN(nextStart.getTime()) &&
+    prevStart.getTime() === nextStart.getTime();
+
+  if (!startDateUnchanged || previousDeposit.isClosed) {
+    return result;
+  }
+
+  const prevEnd = previousDeposit.endDate ? normalizeStartOfDay(previousDeposit.endDate) : null;
+  const isIndefinite = prevEnd === null || isNaN(prevEnd.getTime());
+  const isBeforeMaturation = isIndefinite || today < prevEnd;
+  const hasStarted = today >= prevStart;
+  const nextAmountValid = Number.isFinite(Number(nextDeposit.amount)) && Number(nextDeposit.amount) >= 0;
+
+  if (isBeforeMaturation && hasStarted && nextAmountValid) {
+    const originalIncomeUpToToday = calculateIncome(
+      {
+        ...previousDeposit,
+        endDate: today,
+        factIncome: undefined,
+      },
+      today
+    );
+
+    result.historicalIncome = originalIncomeUpToToday;
+    result.lastAmountUpdate = today.getTime();
+  }
+
+  return result;
+}
+
 export interface YearIncome {
   year: number;
   income: number;
 }
 
-export function calculateIncomeByYears(deposit: Deposit): YearIncome[] {
+function addSegmentIncomeByYear(
+  yearMap: Map<number, number>,
+  segmentStart: Date,
+  segmentEnd: Date,
+  segmentIncome: number
+): void {
+  if (segmentIncome === 0) return;
+  const segmentDays = differenceInDays(segmentEnd, segmentStart);
+  if (segmentDays <= 0) {
+    const fallbackYear = getYear(segmentEnd);
+    yearMap.set(fallbackYear, (yearMap.get(fallbackYear) || 0) + segmentIncome);
+    return;
+  }
+
+  const startYear = getYear(segmentStart);
+  const endYear = getYear(segmentEnd);
+  for (let year = startYear; year <= endYear; year++) {
+    const yearStart = new Date(year, 0, 1);
+    const nextYearStart = new Date(year + 1, 0, 1);
+    const overlapStart = max([segmentStart, yearStart]);
+    const overlapEnd = min([segmentEnd, nextYearStart]);
+    const overlapDays = differenceInDays(overlapEnd, overlapStart);
+    if (overlapDays > 0) {
+      const share = (overlapDays / segmentDays) * segmentIncome;
+      yearMap.set(year, (yearMap.get(year) || 0) + share);
+    }
+  }
+}
+
+export function calculateIncomeByYears(deposit: Deposit, referenceDate: Date = new Date()): YearIncome[] {
   if (!deposit.startDate) return [];
   
-  const startDate = new Date(deposit.startDate);
-  startDate.setHours(0, 0, 0, 0);
-  const endDate = deposit.endDate ? new Date(deposit.endDate) : new Date();
-  endDate.setHours(0, 0, 0, 0);
+  const startDate = normalizeStartOfDay(deposit.startDate);
+  const endDate = deposit.endDate
+    ? normalizeStartOfDay(deposit.endDate)
+    : normalizeStartOfDay(referenceDate);
   
   if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return [];
   
-  const totalIncome = calculateIncome(deposit);
+  const totalIncome = calculateIncome(deposit, referenceDate);
   if (!deposit.splitIncome) {
-    // All income belongs to the year of closing
+    // All income belongs to the year of closing (or current year for indefinite accounts)
     return [{ year: getYear(endDate), income: totalIncome }];
   }
 
-  const startYear = getYear(startDate);
-  const endYear = getYear(endDate);
   const totalDays = differenceInDays(endDate, startDate);
-  
-  if (totalDays === 0) return [];
-
-  const results: YearIncome[] = [];
-  
-  for (let year = startYear; year <= endYear; year++) {
-    const yearStart = startOfYear(new Date(year, 0, 1));
-    const yearEnd = endOfYear(new Date(year, 0, 1));
-    
-    const overlapStart = max([startDate, yearStart]);
-    const overlapEnd = min([endDate, yearEnd]);
-    
-    if (overlapStart < overlapEnd) {
-      const overlapDays = differenceInDays(overlapEnd, overlapStart) + (year === endYear ? 0 : 1);
-      const yearIncome = (overlapDays / totalDays) * totalIncome;
-      results.push({ year, income: yearIncome });
-    }
+  if (totalDays <= 0) {
+    return totalIncome > 0 ? [{ year: getYear(endDate), income: totalIncome }] : [];
   }
-  
-  return results;
+
+  const yearMap = new Map<number, number>();
+  const hasSnapshot =
+    (deposit.factIncome === undefined || deposit.factIncome === null) &&
+    Boolean(deposit.lastAmountUpdate);
+
+  if (hasSnapshot && deposit.lastAmountUpdate) {
+    const updateDate = normalizeStartOfDay(deposit.lastAmountUpdate);
+    const clampedUpdate = updateDate < startDate ? startDate : updateDate > endDate ? endDate : updateDate;
+    const historical = deposit.historicalIncome || 0;
+    const currentPortion = totalIncome - historical;
+
+    if (historical > 0) {
+      addSegmentIncomeByYear(yearMap, startDate, clampedUpdate, historical);
+    }
+    if (currentPortion !== 0) {
+      addSegmentIncomeByYear(yearMap, clampedUpdate, endDate, currentPortion);
+    }
+  } else {
+    addSegmentIncomeByYear(yearMap, startDate, endDate, totalIncome);
+  }
+
+  return Array.from(yearMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([year, income]) => ({ year, income }));
 }
 
 export function calculateTax(
