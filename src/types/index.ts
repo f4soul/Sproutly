@@ -183,6 +183,34 @@ export interface InvestmentAsset {
   updatedAt?: number;
 }
 
+export type DepositTaxRegime = 'isolated_pre_2025' | 'isolated_2025_2026' | 'unified_2027_plus';
+
+export interface BankTaxBreakdown {
+  bank: string;
+  incomeRub: number;
+  estimatedWithheld: number;
+  actualWithheld: number | null;
+  effectiveWithheld: number;
+  isActual: boolean;
+}
+
+export interface DepositTaxBreakdown {
+  year: number;
+  regime: DepositTaxRegime;
+  limit: number;
+  taxableDepositIncome: number;
+  mainTaxableBase: number;
+  totalDepositTaxFNS: number;
+  effectiveDepositRate: number;
+  marginalBrackets: TaxBracketDetail[];
+  totalWithheldByBanks: number;
+  estimatedWithheldByBanks: number;
+  hasActualWithholding: boolean;
+  fnsDelta: number; // > 0: доплата в ФНС, < 0: переплата на ЕНС, 0: сверено
+  paymentDeadlineYear: number;
+  perBank: BankTaxBreakdown[];
+}
+
 export interface Deposit {
   id?: string | number;
   userId?: string; // For Firebase sync
@@ -196,7 +224,9 @@ export interface Deposit {
   rate: number;
   formula: CalculationFormula;
   comment?: string;
-  factIncome?: number; // Factual exact income defined by user
+  factIncome?: number; // Factual exact income defined by user (gross, before bank tax withholding)
+  withheldTax?: number; // Actual NDFL withheld by bank as tax agent (2027+, single-year payout)
+  withheldTaxByYear?: Record<number, number>; // Actual NDFL withheld by bank per tax year (2027+, multi-year / savings)
   historicalIncome?: number; // Income fixed from past balance changes
   lastAmountUpdate?: number; // Timestamp of the last balance change
   isClosed: boolean;

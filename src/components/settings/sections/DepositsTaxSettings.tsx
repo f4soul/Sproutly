@@ -8,6 +8,7 @@ import { formatCurrency } from '../../../lib/taxCalculator';
 import { sanitizeDecimalInput } from '../../../lib/numberInput';
 import { showToast } from '../../../lib/toast';
 import { useModalScrollLock } from '../../../lib/useModalScrollLock';
+import { getDefaultDepositTaxLimit } from '../../../lib/constants';
 import { TaxYearSettings } from '../../../types';
 
 export function DepositsTaxSettings() {
@@ -34,7 +35,7 @@ export function DepositsTaxSettings() {
 
     await db.taxYearSettings.put({
       year: nextYear,
-      limit: 210000,
+      limit: getDefaultDepositTaxLimit(nextYear),
       ndflRate: 13,
       updatedAt: Date.now(),
     });
@@ -48,7 +49,7 @@ export function DepositsTaxSettings() {
     if (taxSettings.find((s: TaxYearSettings) => s.year === 2024)) return;
     await db.taxYearSettings.put({
       year: 2024,
-      limit: 210000,
+      limit: getDefaultDepositTaxLimit(2024),
       ndflRate: 13,
       updatedAt: Date.now(),
     });
@@ -290,7 +291,9 @@ export function DepositsTaxSettings() {
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                          1 млн ₽ × максимальная ключевая ставка ЦБ на 1-е число месяца за {editingSetting.year} год.
+                          {editingSetting.year >= 2027
+                            ? `1 млн ₽ × максимальная ключевая ставка ЦБ на 1-е число месяцев предыдущего ${editingSetting.year - 1} года (ФЗ № 363-ФЗ).`
+                            : `1 млн ₽ × максимальная ключевая ставка ЦБ на 1-е число месяца за ${editingSetting.year} год.`}
                         </p>
                       </div>
 
@@ -325,9 +328,11 @@ export function DepositsTaxSettings() {
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                          {editingSetting.year >= 2025
-                            ? 'По п. 1.1 ст. 224 НК РФ: 13% на доходы по вкладам сверх лимита до 2,4 млн ₽ и 15% свыше (отдельно от зарплаты).'
-                            : 'По ст. 224 НК РФ: 13% на доходы по вкладам сверх лимита до 5 млн ₽ и 15% свыше (отдельно от зарплаты).'}
+                          {editingSetting.year >= 2027
+                            ? 'С 2027 года (ФЗ № 363-ФЗ): банки удерживают 13% при выплате сверх лимита, а по итогам года ФНС объединяет облагаемые проценты с зарплатой в единую шкалу 13%–22%. Ставку выше 13% указывайте только для нерезидентов (30%).'
+                            : editingSetting.year >= 2025
+                              ? 'По п. 1.1 ст. 224 НК РФ: 13% на доходы по вкладам сверх лимита до 2,4 млн ₽ и 15% свыше (отдельно от зарплаты).'
+                              : 'По ст. 224 НК РФ: 13% на доходы по вкладам сверх лимита до 5 млн ₽ и 15% свыше (отдельно от зарплаты).'}
                         </p>
                       </div>
                     </div>

@@ -7,7 +7,8 @@ import { ChartsSection } from './ChartsSection';
 import { YearSummary } from '../income/YearSummary';
 import { TaxReferenceModal } from '../income/TaxReferenceModal';
 import { Deposit, CashAsset, TaxYearSettings, AppSettings } from '../../types';
-import { DEFAULT_TAX_BRACKETS } from '../../lib/constants';
+import { DEFAULT_TAX_BRACKETS, getOfficialTaxBrackets } from '../../lib/constants';
+import { generateDefaultYear } from '../../lib/helpers';
 import { cn } from '../../lib/utils';
 import { useIncome } from '../../context/IncomeContext';
 import { useIncomeTotals } from '../../hooks/useIncomeTotals';
@@ -38,7 +39,7 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
 
   const [showYearDropdown, setShowYearDropdown] = useState(false);
 
-  const activeYearData = state.years[selectedYear] || state.years[currentYear];
+  const activeYearData = state.years[selectedYear] || generateDefaultYear(selectedYear);
   const prevYear = state.years[selectedYear - 1] ? selectedYear - 1 : null;
   const prevYearData = prevYear !== null ? state.years[prevYear] : undefined;
 
@@ -68,7 +69,13 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
     { id: 'deposits', label: 'Вклады', icon: Landmark },
   ];
 
-  const sortedYears = Object.keys(state.years).map(Number).sort((a, b) => b - a);
+  const sortedYears = Array.from(
+    new Set<number>([
+      ...Object.keys(state.years).map(Number),
+      ...taxSettings.map((s) => Number(s.year)),
+      Math.max(currentYear, 2027),
+    ].filter((y) => Number.isFinite(y) && y > 2000))
+  ).sort((a, b) => b - a);
 
   return (
     <div id="unified-dashboard-content" className="space-y-6 lg:space-y-8 w-full min-w-0 flex flex-col relative max-w-6xl mx-auto">
@@ -142,7 +149,16 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
                           onClick={() => {
                             setShowYearDropdown(false);
                             startTransition(() => {
-                              setState(prev => ({ ...prev, activeYear: yearNum }));
+                              setState(prev => ({
+                                ...prev,
+                                activeYear: yearNum,
+                                years: prev.years[yearNum]
+                                  ? prev.years
+                                  : { ...prev.years, [yearNum]: generateDefaultYear(yearNum) },
+                                taxBrackets: prev.taxBrackets[yearNum]
+                                  ? prev.taxBrackets
+                                  : { ...prev.taxBrackets, [yearNum]: getOfficialTaxBrackets(yearNum) },
+                              }));
                             });
                           }}
                           className={cn(
@@ -208,11 +224,18 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
                 selectedYear={selectedYear}
                 onYearChange={(year) => {
                   startTransition(() => {
-                    setState(prev => ({ ...prev, activeYear: year }));
+                    setState(prev => ({
+                      ...prev,
+                      activeYear: year,
+                      years: prev.years[year]
+                        ? prev.years
+                        : { ...prev.years, [year]: generateDefaultYear(year) },
+                    }));
                   });
                 }}
                 appSettings={appSettings}
                 isPrivate={isPrivate}
+                onShowTaxInfo={() => setIsTaxInfoModalOpen(true)}
               />
             )}
           </motion.div>
@@ -223,7 +246,7 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
         isOpen={isTaxInfoModalOpen}
         onClose={() => setIsTaxInfoModalOpen(false)}
         year={selectedYear}
-        brackets={state.taxBrackets[selectedYear] || DEFAULT_TAX_BRACKETS[2025]}
+        brackets={state.taxBrackets[selectedYear] || DEFAULT_TAX_BRACKETS[2027] || DEFAULT_TAX_BRACKETS[2025]}
       />
     </div>
   );

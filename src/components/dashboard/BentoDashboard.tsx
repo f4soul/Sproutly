@@ -196,6 +196,7 @@ export function BentoDashboard({
       taxSettings,
       taxBrackets: state.taxBrackets,
       includeDeposits,
+      currencyRates: rates,
     });
 
     let totalNormDays = 247;
@@ -222,6 +223,7 @@ export function BentoDashboard({
       taxSettings,
       taxBrackets: state.taxBrackets,
       includeDeposits,
+      currencyRates: rates,
     });
 
     const netDiffPercent =

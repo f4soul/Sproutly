@@ -399,6 +399,48 @@ export function calculateIncomeByYears(deposit: Deposit, referenceDate: Date = n
     .map(([year, income]) => ({ year, income }));
 }
 
+/**
+ * Returns user-entered actual NDFL withheld by the bank for a specific calendar year (2027+).
+ * - Prefers `withheldTaxByYear[year]` if present.
+ * - Falls back to single-value `withheldTax` only on the deposit's primary payout year
+ *   (or final year of income for multi-year deposits) so it is never double-counted across years.
+ */
+export function getDepositWithheldTaxForYear(
+  deposit: Deposit,
+  year: number,
+  referenceDate: Date = new Date()
+): number | undefined {
+  const targetYear = Number(year);
+  if (!Number.isFinite(targetYear)) return undefined;
+
+  const byYearVal = deposit.withheldTaxByYear?.[targetYear];
+  if (byYearVal !== undefined && byYearVal !== null && Number.isFinite(byYearVal) && byYearVal >= 0) {
+    return byYearVal;
+  }
+
+  if (
+    deposit.withheldTax !== undefined &&
+    deposit.withheldTax !== null &&
+    Number.isFinite(deposit.withheldTax) &&
+    deposit.withheldTax >= 0
+  ) {
+    const incomes = calculateIncomeByYears(deposit, referenceDate);
+    if (incomes.length > 0) {
+      const primaryYear = incomes[incomes.length - 1].year;
+      if (Number(primaryYear) === targetYear) {
+        return deposit.withheldTax;
+      }
+    } else {
+      const fallbackDate = deposit.endDate ? normalizeStartOfDay(deposit.endDate) : normalizeStartOfDay(referenceDate);
+      if (!isNaN(fallbackDate.getTime()) && getYear(fallbackDate) === targetYear) {
+        return deposit.withheldTax;
+      }
+    }
+  }
+
+  return undefined;
+}
+
 export function calculateTax(
   totalIncome: number,
   limit: number,

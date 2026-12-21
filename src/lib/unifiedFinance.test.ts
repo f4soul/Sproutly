@@ -232,3 +232,171 @@ test('calculateUnifiedFinance: taxes deposit interest separately from salary pro
   assert.equal(hugeCombined.totalTax, Math.round(2_400_000 * 0.13 + excessOver24M * 0.15));
 });
 
+test('calculateUnifiedFinance (2027, 363-FZ): stacks deposit interest on top of salary and reconciles bank withholding vs FNS', () => {
+  const brackets2027: Record<number, TaxBracket[]> = {
+    2027: [
+      { limit: 2_400_000, rate: 0.13, label: 'До 2.4 млн ₽' },
+      { limit: 5_000_000, rate: 0.15, label: '2.4–5 млн ₽' },
+      { limit: 20_000_000, rate: 0.18, label: '5–20 млн ₽' },
+      { limit: 50_000_000, rate: 0.20, label: '20–50 млн ₽' },
+      { limit: Infinity, rate: 0.22, label: 'Свыше 50 млн ₽' },
+    ],
+  };
+
+  // Salary = 2_200_000, 1 bank interest = 460_000, limit = 160_000 -> taxable deposit = 300_000
+  // 200_000 fits in 13% (26_000), 100_000 crosses into 15% (15_000) -> FNS deposit tax = 41_000
+  // Bank withholds 13% of 300_000 = 39_000 -> FNS surcharge = 2_000
+  const salary22M: YearData = {
+    ...buildYearData(),
+    year: 2027,
+    months: Array.from({ length: 12 }, (_, idx) => ({
+      normDays: 20,
+      factDays: 20,
+      salary: idx === 0 ? 2_200_000 : 0,
+    })),
+  };
+
+  const singleBank2027: Deposit = {
+    ...deposit,
+    bank: 'Сбербанк',
+    startDate: new Date('2027-01-01'),
+    endDate: new Date('2027-12-31'),
+    factIncome: 460_000,
+  };
+
+  const res = calculateUnifiedFinance({
+    selectedYear: 2027,
+    yearData: salary22M,
+    deposits: [singleBank2027],
+    taxSettings: [{ year: 2027, limit: 160_000, ndflRate: 13 }],
+    taxBrackets: brackets2027,
+    includeDeposits: true,
+  });
+
+  assert.equal(res.depositTaxBreakdown.regime, 'unified_2027_plus');
+  assert.equal(res.taxableDepositIncome, 300_000);
+  assert.equal(res.depositsTax, 41_000);
+  assert.equal(res.salaryTax + res.depositsTax, res.totalTax);
+  assert.equal(res.depositTaxBreakdown.totalWithheldByBanks, 39_000);
+  assert.equal(res.depositTaxBreakdown.fnsDelta, 2_000);
+  assert.equal(res.depositTaxBreakdown.paymentDeadlineYear, 2028);
+  assert.equal(res.depositTaxBreakdown.marginalBrackets.length, 2);
+  assert.equal(res.depositTaxBreakdown.marginalBrackets[0].rate, 13);
+  assert.equal(res.depositTaxBreakdown.marginalBrackets[1].rate, 15);
+});
+
+test('calculateUnifiedFinance (2027, 363-FZ): multi-bank split below 160k each results in 0 bank withholding and full FNS surcharge', () => {
+  const depA: Deposit = {
+    ...deposit,
+    bank: 'Банк А',
+    startDate: new Date('2027-01-01'),
+    endDate: new Date('2027-12-31'),
+    factIncome: 120_000,
+  };
+  const depB: Deposit = {
+    ...deposit,
+    bank: 'Банк Б',
+    startDate: new Date('2027-01-01'),
+    endDate: new Date('2027-12-31'),
+    factIncome: 120_000,
+  };
+
+  const res = calculateUnifiedFinance({
+    selectedYear: 2027,
+    yearData: { ...buildYearData(), year: 2027 }, // 1.2M salary
+    deposits: [depA, depB],
+    taxSettings: [{ year: 2027, limit: 160_000, ndflRate: 13 }],
+    taxBrackets: {},
+    includeDeposits: true,
+  });
+
+  assert.equal(res.depositsIncome, 240_000);
+  assert.equal(res.taxableDepositIncome, 80_000);
+  assert.equal(res.depositsTax, 10_400);
+  assert.equal(res.depositTaxBreakdown.totalWithheldByBanks, 0);
+  assert.equal(res.depositTaxBreakdown.fnsDelta, 10_400);
+});
+
+test('calculateUnifiedFinance (2027, 363-FZ): actual bank-withheld tax override detects ENS overpayment (negative fnsDelta) and supports per-year map', () => {
+  const overWithheldDeposit: Deposit = {
+    ...deposit,
+    bank: 'Т-Банк',
+    startDate: new Date('2027-01-01'),
+    endDate: new Date('2028-12-31'),
+    splitIncome: true,
+    factIncome: 480_000, // ~240k per year
+    withheldTaxByYear: {
+      2027: 25_000, // bank over-withheld compared to ~10_400 FNS tax
+      2028: 5_000,
+    },
+  };
+
+  const res2027 = calculateUnifiedFinance({
+    selectedYear: 2027,
+    yearData: undefined,
+    deposits: [overWithheldDeposit],
+    taxSettings: [{ year: 2027, limit: 160_000, ndflRate: 13 }],
+    taxBrackets: {},
+    includeDeposits: true,
+  });
+
+  assert.equal(res2027.depositTaxBreakdown.hasActualWithholding, true);
+  assert.equal(res2027.depositTaxBreakdown.totalWithheldByBanks, 25_000);
+  assert.ok(res2027.depositTaxBreakdown.fnsDelta < 0);
+  assert.equal(
+    res2027.depositTaxBreakdown.fnsDelta,
+    res2027.depositsTax - 25_000
+  );
+
+  const res2028 = calculateUnifiedFinance({
+    selectedYear: 2028,
+    yearData: undefined,
+    deposits: [overWithheldDeposit],
+    taxSettings: [{ year: 2028, limit: 160_000, ndflRate: 13 }],
+    taxBrackets: {},
+    includeDeposits: true,
+  });
+  assert.equal(res2028.depositTaxBreakdown.totalWithheldByBanks, 5_000);
+});
+
+test('calculateUnifiedFinance (2027, 363-FZ): salary deductions lower main base threshold for deposit interest without directly offsetting deposits', () => {
+  const baseSalary26M: YearData = {
+    ...buildYearData(),
+    year: 2027,
+    months: Array.from({ length: 12 }, (_, idx) => ({
+      normDays: 20,
+      factDays: 20,
+      salary: idx === 0 ? 2_600_000 : 0,
+    })),
+  };
+
+  const dep2027: Deposit = {
+    ...deposit,
+    startDate: new Date('2027-01-01'),
+    endDate: new Date('2027-12-31'),
+    factIncome: 360_000, // taxable 200_000
+  };
+
+  // Without deductions: salary 2.6M already exceeds 2.4M -> all 200k deposit base taxed at 15% = 30_000
+  const noDed = calculateUnifiedFinance({
+    selectedYear: 2027,
+    yearData: baseSalary26M,
+    deposits: [dep2027],
+    taxSettings: [{ year: 2027, limit: 160_000, ndflRate: 13 }],
+    taxBrackets: {},
+    includeDeposits: true,
+  });
+  assert.equal(noDed.depositsTax, 30_000);
+
+  // With 400k IIS deduction: main base drops to 2.2M -> all 200k deposit base fits into 13% = 26_000
+  const withDed = calculateUnifiedFinance({
+    selectedYear: 2027,
+    yearData: { ...baseSalary26M, iisContribution: 400_000 },
+    deposits: [dep2027],
+    taxSettings: [{ year: 2027, limit: 160_000, ndflRate: 13 }],
+    taxBrackets: {},
+    includeDeposits: true,
+  });
+  assert.equal(withDed.depositsTax, 26_000);
+});
+

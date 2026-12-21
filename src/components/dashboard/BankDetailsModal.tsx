@@ -2,10 +2,10 @@ import React, { Fragment, useRef } from 'react';
 import { Dialog } from '@headlessui/react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
-import { Deposit } from '../../types';
+import { BankTaxBreakdown, Deposit } from '../../types';
 import { formatCurrency } from '../../lib/utils';
 import { getBankDetails } from '../../lib/banks';
-import { calculateIncomeByYears } from '../../lib/depositCalculations';
+import { calculateIncomeByYears, getDepositWithheldTaxForYear } from '../../lib/depositCalculations';
 import { useModalScrollLock } from '../../lib/useModalScrollLock';
 import { BankLogo } from '../deposits/BankLogo';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
@@ -16,6 +16,7 @@ interface BankDetailsModalProps {
   onClose: () => void;
   bankData: { name: string; value: number }[];
   selectedBankDeposits: Deposit[];
+  bankTaxBreakdown?: BankTaxBreakdown;
   isPrivate?: boolean;
 }
 
@@ -25,6 +26,7 @@ export function BankDetailsModal({
   onClose, 
   bankData, 
   selectedBankDeposits,
+  bankTaxBreakdown,
   isPrivate = false,
 }: BankDetailsModalProps) {
   const modalBodyRef = useRef<HTMLDivElement>(null);
@@ -32,6 +34,7 @@ export function BankDetailsModal({
 
   const bankDetails = selectedBank ? getBankDetails(selectedBank) : null;
   const bankTotalIncome = bankData.find((b) => b.name === selectedBank)?.value || 0;
+  const is2027Regime = Number(selectedYear) >= 2027;
 
   return (
     <AnimatePresence>
@@ -106,6 +109,19 @@ export function BankDetailsModal({
                     <div className="text-2xl font-bold text-deposit-700 dark:text-deposit-300 tabular-nums">
                       <PrivacyBlur isPrivate={isPrivate}>{formatCurrency(bankTotalIncome)}</PrivacyBlur>
                     </div>
+
+                    {is2027Regime && bankTaxBreakdown && (
+                      <div className="mt-3 pt-3 border-t border-deposit-200/60 dark:border-deposit-500/20 flex items-center justify-between gap-3">
+                        <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          Удержано банком ({bankTaxBreakdown.isActual ? 'факт' : 'прогноз 13%'})
+                        </span>
+                        <span className="text-sm font-bold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">
+                          <PrivacyBlur isPrivate={isPrivate}>
+                            {formatCurrency(bankTaxBreakdown.effectiveWithheld)}
+                          </PrivacyBlur>
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-2">
@@ -115,6 +131,7 @@ export function BankDetailsModal({
                     <div className="space-y-2">
                       {selectedBankDeposits.map((d, i) => {
                         const yearIncome = calculateIncomeByYears(d).find((yi) => Number(yi.year) === Number(selectedYear))?.income || 0;
+                        const actualWithheld = is2027Regime ? getDepositWithheldTaxForYear(d, selectedYear) : undefined;
                         return (
                           <div key={`bank-deposit-${d.id || i}-${i}`} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-2">
                             <div className="flex justify-between items-start gap-2">
@@ -141,6 +158,14 @@ export function BankDetailsModal({
                                 </span>
                               </div>
                             </div>
+                            {actualWithheld !== undefined && (
+                              <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-[11px]">
+                                <span className="text-slate-500 dark:text-slate-400">Удержано банком (факт)</span>
+                                <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                                  <PrivacyBlur isPrivate={isPrivate}>{formatCurrency(actualWithheld)}</PrivacyBlur>
+                                </span>
+                              </div>
+                            )}
                           </div>
                         );
                       })}

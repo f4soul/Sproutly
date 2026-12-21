@@ -187,6 +187,27 @@ export const TaxReferenceModal = ({
                         </div>
                       </div>
                     )}
+                    {year >= 2027 && (
+                      <div className="bg-deposit-50/70 dark:bg-deposit-500/10 p-4 sm:p-5 rounded-2xl border border-deposit-200/60 dark:border-deposit-500/20 space-y-3">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-deposit-700 dark:text-deposit-300">
+                          Вклады с {year} года (ФЗ № 363-ФЗ) и возврат с ЕНС
+                        </h4>
+                        <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-2">
+                          <p>
+                            <strong className="text-slate-900 dark:text-white">Единая шкала с зарплатой:</strong>{' '}
+                            облагаемые проценты сверх лимита (160 000 ₽ за 2027 год по ставке ЦБ за 2026) складываются с доходами из раздела «Доходы» в общую шкалу 13%–22%.
+                          </p>
+                          <p>
+                            <strong className="text-slate-900 dark:text-white">Удержание банками и доплата:</strong>{' '}
+                            каждый банк удерживает 13% при выплате процентов сверх лимита только по своим счетам. По итогам года ФНС сводит все банки и доначисляет разницу со сроком оплаты до 1 декабря {year + 1} года (налог за 2026 год платится по-старому до 1 декабря 2027).
+                          </p>
+                          <p>
+                            <strong className="text-slate-900 dark:text-white">Как вывести излишек (переплату):</strong>{' '}
+                            если ошибку допустил банк внутри года — подайте заявление напрямую в банк (ст. 231 НК РФ). Если переплата попала на ЕНС после сверки ФНС — в ЛК ФЛ откройте <strong>«Единый налоговый счёт» → «Распорядиться сальдо» → «Заявление о возврате» (КНД 1112542)</strong>, укажите счёт или карту «Мир» и подпишите НЭП (ст. 79 НК РФ, зачисление обычно за 2–3 рабочих дня).
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

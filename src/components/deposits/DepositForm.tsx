@@ -16,6 +16,7 @@ import {
   TrendingUp,
   Check,
   RotateCcw,
+  ReceiptRussianRuble,
 } from "lucide-react";
 import { Listbox, Transition, Dialog } from "@headlessui/react";
 import { registerLocale } from "react-datepicker";
@@ -108,8 +109,60 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
   const [rateStr, setRateStr] = useState<string>("");
   const [durationStr, setDurationStr] = useState<string>("");
   const [factIncomeStr, setFactIncomeStr] = useState<string>("");
+  const [withheldTaxStr, setWithheldTaxStr] = useState<string>("");
+  const [selectedWithheldYear, setSelectedWithheldYear] = useState<number>(2027);
   const [exchangeRateOnOpenStr, setExchangeRateOnOpenStr] =
     useState<string>("");
+
+  const withholdingYears = useMemo(() => {
+    const nowYear = new Date().getFullYear();
+    const startYear =
+      formData.startDate instanceof Date && !isNaN(formData.startDate.getTime())
+        ? formData.startDate.getFullYear()
+        : nowYear;
+    const endYear =
+      formData.endDate instanceof Date && !isNaN(formData.endDate.getTime())
+        ? formData.endDate.getFullYear()
+        : null;
+
+    const yearsSet = new Set<number>();
+    if (formData.withheldTaxByYear) {
+      Object.keys(formData.withheldTaxByYear).forEach((y) => {
+        const num = Number(y);
+        if (Number.isFinite(num) && num >= 2027) yearsSet.add(num);
+      });
+    }
+
+    if (endYear !== null) {
+      if (formData.splitIncome) {
+        const from = Math.max(2027, startYear);
+        for (let y = from; y <= endYear; y++) {
+          yearsSet.add(y);
+        }
+      } else if (endYear >= 2027) {
+        yearsSet.add(endYear);
+      }
+    } else {
+      const from = Math.max(2027, startYear);
+      const to = Math.max(2027, nowYear, startYear);
+      if (nowYear >= 2027 || startYear >= 2027 || (formData.withheldTax !== undefined && formData.withheldTax !== null)) {
+        for (let y = from; y <= to; y++) {
+          yearsSet.add(y);
+        }
+      }
+    }
+
+    return Array.from(yearsSet).sort((a, b) => a - b);
+  }, [formData.startDate, formData.endDate, formData.splitIncome, formData.withheldTaxByYear, formData.withheldTax]);
+
+  const showWithheldTaxField = withholdingYears.length > 0;
+  const isMultiYearWithholding = withholdingYears.length > 1;
+
+  useEffect(() => {
+    if (withholdingYears.length > 0 && !withholdingYears.includes(selectedWithheldYear)) {
+      setSelectedWithheldYear(withholdingYears[withholdingYears.length - 1]);
+    }
+  }, [withholdingYears, selectedWithheldYear]);
 
   // Synchronize string states on initial load, draft restore, or external changes
   useEffect(() => {
@@ -149,6 +202,21 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
       setFactIncomeStr("");
     }
   }, [formData.factIncome]);
+
+  useEffect(() => {
+    const activeVal = isMultiYearWithholding
+      ? formData.withheldTaxByYear?.[selectedWithheldYear]
+      : formData.withheldTaxByYear?.[selectedWithheldYear] ?? formData.withheldTax;
+
+    if (activeVal !== undefined && activeVal !== null && Number.isFinite(activeVal)) {
+      const parsed = Number(withheldTaxStr.replace(",", "."));
+      if (withheldTaxStr === "" || Number.isNaN(parsed) || parsed !== activeVal) {
+        setWithheldTaxStr(String(activeVal));
+      }
+    } else if (withheldTaxStr !== "") {
+      setWithheldTaxStr("");
+    }
+  }, [formData.withheldTax, formData.withheldTaxByYear, selectedWithheldYear, isMultiYearWithholding]);
 
   useEffect(() => {
     if (
@@ -322,6 +390,9 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
       }
       if (f.factIncome !== undefined && f.factIncome !== null) {
         setFactIncomeStr(String(f.factIncome));
+      }
+      if (f.withheldTax !== undefined && f.withheldTax !== null) {
+        setWithheldTaxStr(String(f.withheldTax));
       }
       if (f.exchangeRateOnOpen !== undefined && f.exchangeRateOnOpen !== null) {
         setExchangeRateOnOpenStr(String(f.exchangeRateOnOpen));
@@ -1097,7 +1168,109 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       </div>
                     )}
                   </div>
+                  {showWithheldTaxField && (
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 px-1 leading-snug">
+                      Указывайте брутто — до удержания НДФЛ банком
+                    </p>
+                  )}
                 </div>
+
+                {showWithheldTaxField && (
+                  <div className="space-y-2">
+                    <div className="min-h-6 flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2 min-w-0">
+                        <ReceiptRussianRuble className="w-3.5 h-3.5 text-rose-500 stroke-[1.5px] shrink-0" />{" "}
+                        <span className="truncate">
+                          Удержано банком (₽){!isMultiYearWithholding ? ` · ${selectedWithheldYear}` : ""}
+                        </span>
+                      </label>
+                      {isMultiYearWithholding && (
+                        <div className="flex items-center gap-1 shrink-0 bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-lg">
+                          {withholdingYears.map((yr) => (
+                            <button
+                              key={yr}
+                              type="button"
+                              onClick={() => setSelectedWithheldYear(yr)}
+                              className={cn(
+                                "px-2 py-0.5 text-[10px] font-bold rounded-md tabular-nums transition-colors cursor-pointer",
+                                selectedWithheldYear === yr
+                                  ? "bg-white dark:bg-slate-900 text-deposit-600 dark:text-deposit-400 shadow-sm"
+                                  : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                              )}
+                            >
+                              {yr}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={withheldTaxStr}
+                        onChange={(e) => {
+                          const res = sanitizeDecimalInput(e.target.value);
+                          if (res) {
+                            setWithheldTaxStr(res.display);
+                            const nextVal = res.value !== null ? Math.max(0, res.value) : undefined;
+                            setFormData((prev) => {
+                              if (isMultiYearWithholding) {
+                                const nextMap = { ...(prev.withheldTaxByYear || {}) };
+                                if (nextVal === undefined) {
+                                  delete nextMap[selectedWithheldYear];
+                                } else {
+                                  nextMap[selectedWithheldYear] = nextVal;
+                                }
+                                return {
+                                  ...prev,
+                                  withheldTax: undefined,
+                                  withheldTaxByYear: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+                                };
+                              }
+                              return {
+                                ...prev,
+                                withheldTax: nextVal,
+                                withheldTaxByYear: undefined,
+                              };
+                            });
+                          }
+                        }}
+                        className={cn("apple-input w-full tabular-nums text-sm", Boolean(withheldTaxStr) && "pr-9")}
+                        placeholder="Автопрогноз 13%"
+                      />
+                      {Boolean(withheldTaxStr) && (
+                        <div className="absolute right-2.5 top-1/2 -translate-y-1/2">
+                          <ClearButton
+                            onClick={() => {
+                              setWithheldTaxStr("");
+                              setFormData((prev) => {
+                                if (isMultiYearWithholding) {
+                                  const nextMap = { ...(prev.withheldTaxByYear || {}) };
+                                  delete nextMap[selectedWithheldYear];
+                                  return {
+                                    ...prev,
+                                    withheldTax: undefined,
+                                    withheldTaxByYear: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+                                  };
+                                }
+                                return {
+                                  ...prev,
+                                  withheldTax: undefined,
+                                  withheldTaxByYear: undefined,
+                                };
+                              });
+                            }}
+                            title="Очистить удержанный налог"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 px-1 leading-snug">
+                      Фактический НДФЛ из выписки банка для точной сверки с ФНС
+                    </p>
+                  </div>
+                )}
 
                 <div className="space-y-2 md:col-span-2">
                   <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">

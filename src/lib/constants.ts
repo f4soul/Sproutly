@@ -1,4 +1,4 @@
-import { TaxBracket } from '../types';
+import { TaxBracket, TaxYearSettings } from '../types';
 
 export const MONTH_NAMES = [
   'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
@@ -15,8 +15,33 @@ export const QUARTERS = [
 export const DEFAULT_NORMS: Record<number, number[]> = {
   2024: [17, 20, 20, 21, 20, 19, 23, 22, 21, 23, 21, 21],
   2025: [17, 20, 21, 22, 18, 20, 23, 21, 22, 23, 19, 22],
-  2026: [15, 19, 22, 22, 19, 20, 23, 21, 22, 22, 20, 22],
+  2026: [15, 19, 21, 22, 19, 21, 23, 21, 22, 22, 20, 22],
+  2027: [15, 19, 22, 22, 19, 21, 22, 22, 22, 21, 20, 22],
 };
+
+export const DEFAULT_DEPOSIT_TAX_LIMITS: Record<number, number> = {
+  2024: 210_000, // 1 000 000 ₽ × 21% (максимальная ключевая ставка ЦБ в 2024 году)
+  2025: 210_000, // 1 000 000 ₽ × 21% (максимальная ключевая ставка ЦБ в 2025 году)
+  2026: 160_000, // 1 000 000 ₽ × 16% (максимальная ключевая ставка ЦБ в 2026 году)
+  2027: 160_000, // 1 000 000 ₽ × 16% (максимальная ключевая ставка ЦБ за 2026 год по ФЗ № 363-ФЗ)
+};
+
+export function getDefaultDepositTaxLimit(year: number): number {
+  if (DEFAULT_DEPOSIT_TAX_LIMITS[year] !== undefined) {
+    return DEFAULT_DEPOSIT_TAX_LIMITS[year];
+  }
+  if (year <= 2023) return 150_000;
+  if (year <= 2025) return 210_000;
+  return 160_000;
+}
+
+export function getDefaultDepositTaxSettings(year: number): TaxYearSettings {
+  return {
+    year: Number(year),
+    limit: getDefaultDepositTaxLimit(Number(year)),
+    ndflRate: 13,
+  };
+}
 
 export const DEFAULT_TAX_BRACKETS: Record<number, TaxBracket[]> = {
   2024: [
@@ -36,6 +61,13 @@ export const DEFAULT_TAX_BRACKETS: Record<number, TaxBracket[]> = {
     { limit: 20000000, rate: 0.18, label: '5 млн – 20 млн ₽' },
     { limit: 50000000, rate: 0.20, label: '20 млн – 50 млн ₽' },
     { limit: Infinity, rate: 0.22, label: 'Свыше 50 млн ₽' }
+  ],
+  2027: [
+    { limit: 2400000, rate: 0.13, label: 'До 2.4 млн ₽' },
+    { limit: 5000000, rate: 0.15, label: '2.4 млн – 5 млн ₽' },
+    { limit: 20000000, rate: 0.18, label: '5 млн – 20 млн ₽' },
+    { limit: 50000000, rate: 0.20, label: '20 млн – 50 млн ₽' },
+    { limit: Infinity, rate: 0.22, label: 'Свыше 50 млн ₽' }
   ]
 };
 
@@ -45,7 +77,7 @@ export const DEFAULT_TAX_BRACKETS: Record<number, TaxBracket[]> = {
  * - >= 2025: 5-tier scale (13% / 15% / 18% / 20% / 22%)
  */
 export function getOfficialTaxBrackets(year: number): TaxBracket[] {
-  const source = year <= 2024 ? DEFAULT_TAX_BRACKETS[2024] : (DEFAULT_TAX_BRACKETS[year] || DEFAULT_TAX_BRACKETS[2026]);
+  const source = year <= 2024 ? DEFAULT_TAX_BRACKETS[2024] : (DEFAULT_TAX_BRACKETS[year] || DEFAULT_TAX_BRACKETS[2027]);
   return source.map((b) => ({ ...b }));
 }
 

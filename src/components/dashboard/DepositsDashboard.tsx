@@ -1,18 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { calculateIncomeByYears, calculateTax } from '../../lib/depositCalculations';
+import { calculateIncomeByYears } from '../../lib/depositCalculations';
+import { calculateUnifiedFinance } from '../../lib/unifiedFinance';
+import { getDefaultDepositTaxSettings } from '../../lib/constants';
 import { getBankDetails } from '../../lib/banks';
 import { getPlural } from '../../lib/helpers';
-import { Deposit, TaxYearSettings, AppSettings } from '../../types';
+import { Deposit, TaxYearSettings, AppSettings, BankTaxBreakdown } from '../../types';
 import { formatCurrency, cn } from '../../lib/utils';
-import { getExchangeRates, convertToRub, CurrencyRates } from '../../services/currency';
+import { getExchangeRates, getCachedExchangeRates, convertToRub, CurrencyRates } from '../../services/currency';
 import { AnimatedCurrency } from '../ui/AnimatedCurrency';
-import { HandCoins, ShieldAlert, ReceiptRussianRuble, Landmark } from 'lucide-react';
+import { HandCoins, ShieldAlert, ReceiptRussianRuble, Landmark, Info, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 
 import { motion, AnimatePresence } from 'motion/react';
 import { StatCard } from './StatCard';
 import { BankDetailsModal } from './BankDetailsModal';
 import { BankLogo } from '../deposits/BankLogo';
 import { PrivacyBlur } from '../ui/PrivacyBlur';
+import { useIncome } from '../../context/IncomeContext';
 
 interface DashboardProps {
   deposits: Deposit[];
@@ -21,6 +24,7 @@ interface DashboardProps {
   onYearChange: (year: number) => void;
   appSettings: AppSettings;
   isPrivate?: boolean;
+  onShowTaxInfo?: () => void;
 }
 
 interface BankSummary {
@@ -30,9 +34,16 @@ interface BankSummary {
   depositCount: number;
 }
 
-export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPrivate = false }: DashboardProps) {
+export function DepositsDashboard({
+  deposits,
+  taxSettings,
+  selectedYear,
+  isPrivate = false,
+  onShowTaxInfo,
+}: DashboardProps) {
+  const { state: incomeState } = useIncome();
   const [selectedBank, setSelectedBank] = useState<string | null>(null);
-  const [rates, setRates] = useState<CurrencyRates | null>(null);
+  const [rates, setRates] = useState<CurrencyRates | null>(() => getCachedExchangeRates());
 
   React.useEffect(() => {
     getExchangeRates().then(setRates);
@@ -46,16 +57,24 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
 
   const currentYearSettings = useMemo(
     () =>
-      taxSettings.find((s) => Number(s.year) === Number(selectedYear)) || {
-        year: Number(selectedYear),
-        limit: 210000,
-        ndflRate: 13,
-      },
+      taxSettings.find((s) => Number(s.year) === Number(selectedYear)) ||
+      getDefaultDepositTaxSettings(selectedYear),
     [taxSettings, selectedYear]
   );
 
+  const is2027Regime = Number(selectedYear) >= 2027;
+
   const stats = useMemo(() => {
-    let totalIncome = 0;
+    const unified = calculateUnifiedFinance({
+      selectedYear,
+      yearData: incomeState.years[selectedYear],
+      deposits,
+      taxSettings,
+      taxBrackets: incomeState.taxBrackets,
+      includeDeposits: true,
+      currencyRates: rates,
+    });
+
     const bankMap: Record<string, BankSummary> = {};
     const yearDeposits: { deposit: Deposit; yearIncomeRaw: number; yearIncomeRub: number }[] = [];
 
@@ -67,7 +86,6 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
       const yearIncomeRub = convertToRub(yearIncomeRaw, d.currency || 'RUB', rates);
 
       if (yearIncomeRaw > 0) {
-        totalIncome += yearIncomeRub;
         yearDeposits.push({ deposit: d, yearIncomeRaw, yearIncomeRub });
 
         const amountRub = convertToRub(d.amount || 0, d.currency || 'RUB', rates);
@@ -85,8 +103,13 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
       }
     });
 
-    const taxableBase = Math.max(0, totalIncome - currentYearSettings.limit);
-    const tax = calculateTax(totalIncome, currentYearSettings.limit, currentYearSettings.ndflRate, selectedYear);
+    const totalIncome = unified.depositsIncome;
+    const taxableBase = unified.taxableDepositIncome;
+    const tax = unified.depositsTax;
+    const breakdown = unified.depositTaxBreakdown;
+
+    const bankTaxMap = new Map<string, BankTaxBreakdown>();
+    breakdown.perBank.forEach((b) => bankTaxMap.set(b.bank, b));
 
     const chartData = [
       { name: 'Льготный доход', value: Math.min(totalIncome, currentYearSettings.limit), color: '#14b8a6' },
@@ -96,8 +119,18 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
     const bankSummaries = Object.values(bankMap).sort((a, b) => b.income - a.income);
     const bankData = bankSummaries.map((b) => ({ name: b.name, value: b.income }));
 
-    return { totalIncome, taxableBase, tax, chartData, bankData, bankSummaries, yearDeposits };
-  }, [deposits, selectedYear, currentYearSettings, rates]);
+    return {
+      totalIncome,
+      taxableBase,
+      tax,
+      breakdown,
+      bankTaxMap,
+      chartData,
+      bankData,
+      bankSummaries,
+      yearDeposits,
+    };
+  }, [deposits, selectedYear, currentYearSettings, taxSettings, incomeState.years, incomeState.taxBrackets, rates]);
 
   const selectedBankDeposits = useMemo(() => {
     if (!selectedBank) return [];
@@ -107,7 +140,38 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
       .map((item) => item.deposit);
   }, [stats.yearDeposits, selectedBank]);
 
-  const limitUsagePercent = Math.min(100, (stats.totalIncome / currentYearSettings.limit) * 100);
+  const selectedBankTax = selectedBank ? stats.bankTaxMap.get(selectedBank) : undefined;
+  const limitUsagePercent =
+    currentYearSettings.limit > 0
+      ? Math.min(100, (stats.totalIncome / currentYearSettings.limit) * 100)
+      : stats.totalIncome > 0
+        ? 100
+        : 0;
+
+  const taxRateSubtitle = useMemo(() => {
+    if (!is2027Regime) {
+      return `${currentYearSettings.ndflRate}% от базы`;
+    }
+    const { marginalBrackets, effectiveDepositRate } = stats.breakdown;
+    if (marginalBrackets.length === 0) {
+      return currentYearSettings.ndflRate > 13
+        ? `Ставка ${currentYearSettings.ndflRate}%`
+        : 'Шкала 13%–22% (с доходами)';
+    }
+    if (marginalBrackets.length === 1) {
+      return `${Math.round(marginalBrackets[0].rate)}% · с учётом доходов`;
+    }
+    const minRate = Math.round(marginalBrackets[0].rate);
+    const maxRate = Math.round(marginalBrackets[marginalBrackets.length - 1].rate);
+    return `${minRate}%–${maxRate}% (эфф. ${effectiveDepositRate.toFixed(1)}%)`;
+  }, [is2027Regime, currentYearSettings.ndflRate, stats.breakdown]);
+
+  const withholdingSourceLabel = useMemo(() => {
+    const { perBank, hasActualWithholding } = stats.breakdown;
+    if (!hasActualWithholding) return 'Автопрогноз 13% по банкам';
+    const allActual = perBank.length > 0 && perBank.every((b) => b.isActual);
+    return allActual ? 'По выпискам банков (факт)' : 'Факт + автопрогноз 13%';
+  }, [stats.breakdown]);
 
   return (
     <div 
@@ -131,7 +195,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
             title="Лимит" 
             value={<PrivacyBlur isPrivate={isPrivate}><AnimatedCurrency value={currentYearSettings.limit} /></PrivacyBlur>} 
             icon={<ShieldAlert className="w-4 h-4 text-amber-600" />}
-            description="Необлагаемая сумма"
+            description={is2027Regime ? `По ставке ЦБ за ${selectedYear - 1}` : 'Необлагаемая сумма'}
           />
         </div>
         <div>
@@ -146,14 +210,169 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
         <div>
           <StatCard 
             index={3}
-            title="Налог к уплате" 
+            title={is2027Regime ? 'Итоговый налог' : 'Налог к уплате'}
             value={<PrivacyBlur isPrivate={isPrivate}><AnimatedCurrency value={stats.tax} /></PrivacyBlur>} 
             icon={<ReceiptRussianRuble className="w-4 h-4 text-rose-600" />}
-            description={`${currentYearSettings.ndflRate}% от базы`}
+            description={taxRateSubtitle}
+            tooltip={
+              is2027Regime
+                ? 'С 2027 года (ФЗ № 363-ФЗ) облагаемые проценты сверх лимита складываются с доходами из раздела «Доходы» в единую прогрессивную шкалу НДФЛ 13%–22%.'
+                : undefined
+            }
             highlight={stats.tax > 0}
           />
         </div>
       </div>
+
+      {/* Сверка с банками и ФНС — режим 2027+ (ФЗ № 363-ФЗ) */}
+      {is2027Regime && (
+        <motion.div
+          whileHover={{ y: -4 }}
+          className="apple-card p-4 sm:p-6 md:p-8 hover:shadow-xl transition-shadow duration-300"
+        >
+          <div className="flex items-center justify-between gap-3 mb-5">
+            <div className="min-w-0">
+              <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">
+                Сверка с банками и ФНС · {selectedYear}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                Банки удерживают 13% изолированно · ФНС сводит вклады и зарплату по шкале 13%–22%
+              </p>
+            </div>
+            {onShowTaxInfo && (
+              <button
+                type="button"
+                onClick={onShowTaxInfo}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Info className="w-3.5 h-3.5 shrink-0" />
+                <span>Правила {selectedYear} и ЕНС</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Этап 1: Удержано банками */}
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-2">
+              <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                Удержано банками
+              </div>
+              <div className="text-lg sm:text-xl font-black text-slate-950 dark:text-white tracking-tight tabular-nums">
+                {formatVal(stats.breakdown.totalWithheldByBanks)}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                {withholdingSourceLabel}
+              </div>
+            </div>
+
+            {/* Этап 2: Итоговый налог ФНС */}
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-2">
+              <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                Итоговый налог ФНС
+              </div>
+              <div className="text-lg sm:text-xl font-black text-slate-950 dark:text-white tracking-tight tabular-nums">
+                {formatVal(stats.breakdown.totalDepositTaxFNS)}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                {stats.breakdown.mainTaxableBase > 0 ? (
+                  <>
+                    База доходов: {formatVal(stats.breakdown.mainTaxableBase)}
+                  </>
+                ) : (
+                  'Без учёта зарплаты (0 ₽ в «Доходах»)'
+                )}
+              </div>
+            </div>
+
+            {/* Этап 3: Итог сверки (Доплата / Переплата на ЕНС / Сверено) */}
+            <div
+              className={cn(
+                'p-4 rounded-2xl border flex flex-col justify-between gap-2',
+                stats.breakdown.fnsDelta > 0
+                  ? 'bg-rose-50/70 dark:bg-rose-500/10 border-rose-200/70 dark:border-rose-500/20'
+                  : stats.breakdown.fnsDelta < 0
+                    ? 'bg-deposit-50/70 dark:bg-deposit-500/10 border-deposit-200/70 dark:border-deposit-500/20'
+                    : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
+              )}
+            >
+              <div
+                className={cn(
+                  'text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5',
+                  stats.breakdown.fnsDelta > 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : stats.breakdown.fnsDelta < 0
+                      ? 'text-deposit-600 dark:text-deposit-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                )}
+              >
+                {stats.breakdown.fnsDelta === 0 && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                <span>
+                  {stats.breakdown.fnsDelta > 0
+                    ? 'Доплата в ФНС'
+                    : stats.breakdown.fnsDelta < 0
+                      ? 'Переплата на ЕНС'
+                      : 'Сверено с ФНС'}
+                </span>
+              </div>
+              <div
+                className={cn(
+                  'text-lg sm:text-xl font-black tracking-tight tabular-nums',
+                  stats.breakdown.fnsDelta > 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : stats.breakdown.fnsDelta < 0
+                      ? 'text-deposit-600 dark:text-deposit-400'
+                      : 'text-slate-950 dark:text-white'
+                )}
+              >
+                {formatVal(Math.abs(stats.breakdown.fnsDelta))}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] leading-snug">
+                {stats.breakdown.fnsDelta > 0 ? (
+                  <span className="text-rose-700/80 dark:text-rose-300/80">
+                    Оплата через ЕНС до 1 дек. {stats.breakdown.paymentDeadlineYear}
+                  </span>
+                ) : stats.breakdown.fnsDelta < 0 ? (
+                  <>
+                    <span className="text-deposit-700/90 dark:text-deposit-300/90">
+                      Возврат по форме КНД 1112542
+                    </span>
+                    {onShowTaxInfo && (
+                      <button
+                        type="button"
+                        onClick={onShowTaxInfo}
+                        className="inline-flex items-center gap-0.5 font-bold text-deposit-700 dark:text-deposit-300 hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        Как вернуть
+                        <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Доплат и переплат не ожидается
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {stats.breakdown.marginalBrackets.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                Ступени налога на вклады:
+              </span>
+              {stats.breakdown.marginalBrackets.map((b, idx) => (
+                <span key={`dep-bracket-${b.rate}-${idx}`} className="inline-flex items-center gap-1.5 tabular-nums">
+                  <strong className="text-slate-900 dark:text-white">{Math.round(b.rate)}%</strong>
+                  <span>с {formatVal(b.amount)}</span>
+                  <span aria-hidden="true">→</span>
+                  <span className="font-bold text-rose-600 dark:text-rose-400">{formatVal(b.tax)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </motion.div>
+      )}
 
       {/* Доход по банкам — сводка для сверки с ФНС */}
       <motion.div whileHover={{ y: -4 }} className="apple-card p-4 sm:p-6 md:p-8 hover:shadow-xl transition-shadow duration-300">
@@ -172,6 +391,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-2">
             {stats.bankSummaries.map((bank) => {
               const bankDetails = getBankDetails(bank.name);
+              const bankTax = stats.bankTaxMap.get(bank.name);
               return (
                 <button
                   key={`bank-summary-${bank.name}`}
@@ -206,7 +426,19 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
                       <span className="truncate">
                         {formatVal(bank.totalAmount)} • {bank.depositCount} вкл.
                       </span>
-                      <span className="shrink-0">Доход</span>
+                      {is2027Regime && bankTax ? (
+                        bankTax.effectiveWithheld > 0 ? (
+                          <span className="shrink-0 font-semibold text-rose-500 dark:text-rose-400 tabular-nums">
+                            НДФЛ {bankTax.isActual ? '' : '≈'}{formatVal(bankTax.effectiveWithheld)}
+                          </span>
+                        ) : (
+                          <span className="shrink-0">
+                            {bankTax.isActual ? 'НДФЛ 0 ₽' : 'В лимите'}
+                          </span>
+                        )
+                      ) : (
+                        <span className="shrink-0">Доход</span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -422,6 +654,7 @@ export function DepositsDashboard({ deposits, taxSettings, selectedYear, isPriva
         onClose={() => setSelectedBank(null)}
         bankData={stats.bankData}
         selectedBankDeposits={selectedBankDeposits}
+        bankTaxBreakdown={selectedBankTax}
         isPrivate={isPrivate}
       />
     </div>

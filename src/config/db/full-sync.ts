@@ -403,6 +403,8 @@ export async function syncWithFirebase() {
                     amount: data.amount || 0,
                     bank: data.bank || 'Unknown',
                     factIncome: data.factIncome ?? deleteField(),
+                    withheldTax: data.withheldTax ?? deleteField(),
+                    withheldTaxByYear: data.withheldTaxByYear && Object.keys(data.withheldTaxByYear).length > 0 ? data.withheldTaxByYear : deleteField(),
                     historicalIncome: data.historicalIncome ?? deleteField(),
                     lastAmountUpdate: data.lastAmountUpdate ?? deleteField(),
                     endDate: data.endDate ?? deleteField(),

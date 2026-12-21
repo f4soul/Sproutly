@@ -145,7 +145,8 @@ export async function initDB() {
     await db.taxYearSettings.bulkPut([
       { year: 2024, limit: 150000, ndflRate: 13 },
       { year: 2025, limit: 210000, ndflRate: 13 },
-      { year: 2026, limit: 160000, ndflRate: 13 }
+      { year: 2026, limit: 160000, ndflRate: 13 },
+      { year: 2027, limit: 160000, ndflRate: 13 }
     ]);
   }
 

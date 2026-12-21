@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateProgressiveTaxDetailed, calculateDepositInterestTax } from './taxCalculator';
+import {
+  calculateProgressiveTaxDetailed,
+  calculateDepositInterestTax,
+  calculateDepositInterestTaxDetailed,
+  getDepositTaxRegime,
+} from './taxCalculator';
 import { TaxBracket } from '../types';
 
 const mockBrackets: Record<number, TaxBracket[]> = {
@@ -129,6 +134,54 @@ test('calculateDepositInterestTax: applies separate passive scale (2.4M in 2025+
   assert.equal(calculateDepositInterestTax(0, 2026, 13), 0);
   assert.equal(calculateDepositInterestTax(-50_000, 2026, 13), 0);
   assert.equal(calculateDepositInterestTax(Number.NaN, 2026, 13), 0);
+});
+
+test('getDepositTaxRegime: classifies years into <=2024, 2025-2026, and 2027+', () => {
+  assert.equal(getDepositTaxRegime(2024), 'isolated_pre_2025');
+  assert.equal(getDepositTaxRegime(2025), 'isolated_2025_2026');
+  assert.equal(getDepositTaxRegime(2026), 'isolated_2025_2026');
+  assert.equal(getDepositTaxRegime(2027), 'unified_2027_plus');
+  assert.equal(getDepositTaxRegime(2028), 'unified_2027_plus');
+});
+
+test('calculateDepositInterestTaxDetailed (2027+): stacks on mainTaxableBase across 13-22% scale and supports flat >13% override', () => {
+  // Salary base 2.2M + 300k taxable deposit -> 200k @ 13% (26k) + 100k @ 15% (15k) = 41_000
+  const crossed = calculateDepositInterestTaxDetailed(300_000, 2027, {
+    configuredRatePercent: 13,
+    mainTaxableBase: 2_200_000,
+  });
+  assert.equal(crossed.regime, 'unified_2027_plus');
+  assert.equal(crossed.tax, 41_000);
+  assert.equal(crossed.marginalBrackets.length, 2);
+  assert.equal(crossed.marginalBrackets[0].rate, 13);
+  assert.equal(crossed.marginalBrackets[0].amount, 200_000);
+  assert.equal(crossed.marginalBrackets[1].rate, 15);
+  assert.equal(crossed.marginalBrackets[1].amount, 100_000);
+
+  // High salary base 5.5M (inside 18% bracket) + 500k deposit -> taxed at 18% = 90_000
+  const highTier = calculateDepositInterestTaxDetailed(500_000, 2027, {
+    configuredRatePercent: 13,
+    mainTaxableBase: 5_500_000,
+  });
+  assert.equal(highTier.tax, 90_000);
+  assert.equal(highTier.marginalBrackets.length, 1);
+  assert.equal(highTier.marginalBrackets[0].rate, 18);
+
+  // Non-resident explicit flat rate (30%) bypasses resident progressive scale
+  const nonResident = calculateDepositInterestTaxDetailed(500_000, 2027, {
+    configuredRatePercent: 30,
+    mainTaxableBase: 5_500_000,
+  });
+  assert.equal(nonResident.tax, 150_000);
+  assert.equal(nonResident.marginalBrackets[0].rate, 30);
+
+  // Legacy 2026 ignores mainTaxableBase completely
+  const legacy2026 = calculateDepositInterestTaxDetailed(500_000, 2026, {
+    configuredRatePercent: 13,
+    mainTaxableBase: 5_500_000,
+  });
+  assert.equal(legacy2026.regime, 'isolated_2025_2026');
+  assert.equal(legacy2026.tax, 65_000);
 });
 
 

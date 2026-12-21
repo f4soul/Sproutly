@@ -22,6 +22,7 @@ const getInitialState = (): AppState => {
     2024: generateDefaultYear(2024),
     2025: generateDefaultYear(2025),
     2026: generateDefaultYear(2026),
+    2027: generateDefaultYear(2027),
   };
   if (!years[currentYear]) {
     years[currentYear] = generateDefaultYear(currentYear);
@@ -56,9 +57,14 @@ const normalizeIncomeState = (data: any): AppState => {
     result.years[result.activeYear] = generateDefaultYear(result.activeYear);
   }
 
-  // taxBrackets fallback
+  // taxBrackets fallback (preserving any user-customized brackets)
   if (!result.taxBrackets) {
     result.taxBrackets = DEFAULT_TAX_BRACKETS;
+  } else if (!result.taxBrackets[2027]) {
+    result.taxBrackets = {
+      ...result.taxBrackets,
+      2027: DEFAULT_TAX_BRACKETS[2027].map((b) => ({ ...b })),
+    };
   }
 
   return result;

@@ -1,7 +1,22 @@
-import { Deposit, SimulationState, TaxBracket, TaxBracketDetail, TaxYearSettings, YearData } from '../types';
-import { calculateIncomeByYears } from './depositCalculations';
-import { calculateDepositInterestTax, calculateProgressiveTaxDetailed } from './taxCalculator';
+import {
+  BankTaxBreakdown,
+  Deposit,
+  DepositTaxBreakdown,
+  SimulationState,
+  TaxBracket,
+  TaxBracketDetail,
+  TaxYearSettings,
+  YearData,
+} from '../types';
+import { calculateIncomeByYears, getDepositWithheldTaxForYear } from './depositCalculations';
+import {
+  calculateDepositInterestTaxDetailed,
+  calculateProgressiveTaxDetailed,
+  getDepositTaxRegime,
+} from './taxCalculator';
 import { calculateIncomeSchedule } from './incomeCalculations';
+import { getDefaultDepositTaxSettings } from './constants';
+import { convertToRub, CurrencyRates } from '../services/currency';
 
 interface UnifiedFinanceInput {
   selectedYear: number;
@@ -11,6 +26,8 @@ interface UnifiedFinanceInput {
   taxBrackets: Record<number, TaxBracket[]>;
   simulation?: SimulationState;
   includeDeposits?: boolean;
+  currencyRates?: CurrencyRates | null;
+  referenceDate?: Date;
 }
 
 export interface UnifiedFinanceResult {
@@ -28,6 +45,14 @@ export interface UnifiedFinanceResult {
   effectiveRate: number;
   depositLimit: number;
   brackets: TaxBracketDetail[];
+  depositTaxBreakdown: DepositTaxBreakdown;
+}
+
+function toRubIncome(amount: number, currency: string | undefined, currencyRates?: CurrencyRates | null): number {
+  const normalizedCurrency = !currency || currency === '₽' ? 'RUB' : currency;
+  if (normalizedCurrency === 'RUB') return amount;
+  if (!currencyRates) return amount;
+  return convertToRub(amount, normalizedCurrency, currencyRates);
 }
 
 export function calculateUnifiedFinance({
@@ -37,22 +62,51 @@ export function calculateUnifiedFinance({
   taxSettings,
   taxBrackets,
   simulation,
-  includeDeposits = true
+  includeDeposits = true,
+  currencyRates = null,
+  referenceDate,
 }: UnifiedFinanceInput): UnifiedFinanceResult {
+  const yearNum = Number(selectedYear);
+  const currentYearSettings =
+    taxSettings.find((s) => Number(s.year) === yearNum) || getDefaultDepositTaxSettings(yearNum);
+  const regime = getDepositTaxRegime(yearNum);
+
   let depositsIncome = 0;
+  const bankAccumulator = new Map<
+    string,
+    { incomeRub: number; actualWithheldSum: number; hasActualEntry: boolean }
+  >();
+
   if (includeDeposits) {
     for (const deposit of deposits) {
       if (deposit.isArchived) continue;
-      const yearIncome = calculateIncomeByYears(deposit).find(yi => Number(yi.year) === Number(selectedYear))?.income || 0;
-      depositsIncome += yearIncome;
+      const yearIncomeRaw =
+        calculateIncomeByYears(deposit, referenceDate).find((yi) => Number(yi.year) === yearNum)?.income || 0;
+      const yearIncomeRub = toRubIncome(yearIncomeRaw, deposit.currency, currencyRates);
+      const actualWithheld = getDepositWithheldTaxForYear(deposit, yearNum, referenceDate);
+
+      if (yearIncomeRub > 0 || actualWithheld !== undefined) {
+        depositsIncome += yearIncomeRub;
+        const bankName = deposit.bank || 'Неизвестный банк';
+        const existing = bankAccumulator.get(bankName) || {
+          incomeRub: 0,
+          actualWithheldSum: 0,
+          hasActualEntry: false,
+        };
+        existing.incomeRub += yearIncomeRub;
+        if (actualWithheld !== undefined) {
+          existing.actualWithheldSum += actualWithheld;
+          existing.hasActualEntry = true;
+        }
+        bankAccumulator.set(bankName, existing);
+      }
     }
   }
 
-  const currentYearSettings = taxSettings.find(s => Number(s.year) === Number(selectedYear)) || { year: Number(selectedYear), limit: 210000, ndflRate: 13 };
   const taxableDepositIncome = Math.max(0, depositsIncome - currentYearSettings.limit);
 
   const schedule = calculateIncomeSchedule({
-    year: selectedYear,
+    year: yearNum,
     yearData,
     taxBrackets,
     simulation,
@@ -60,14 +114,98 @@ export function calculateUnifiedFinance({
 
   const salaryGross = schedule.totalSalaryGross;
   const totalDeductions = schedule.totalDeductions;
+  const mainTaxableBase = Math.max(0, salaryGross - totalDeductions);
 
-  // По ст. 224 п. 1.1 НК РФ проценты по вкладам облагаются по отдельной базе (13% до 2,4 млн / 15% свыше)
-  // и не смешиваются с зарплатой, а зарплатные вычеты (ИИС, соц., имущ.) к вкладам не применяются.
-  const { tax: salaryTax, brackets } = calculateProgressiveTaxDetailed(salaryGross, selectedYear, taxBrackets, totalDeductions);
-  const depositsTax = includeDeposits
-    ? calculateDepositInterestTax(taxableDepositIncome, selectedYear, currentYearSettings.ndflRate)
-    : 0;
+  const { tax: salaryTax, brackets: salaryBrackets } = calculateProgressiveTaxDetailed(
+    salaryGross,
+    yearNum,
+    taxBrackets,
+    totalDeductions
+  );
+
+  const depositTaxDetailed = includeDeposits
+    ? calculateDepositInterestTaxDetailed(taxableDepositIncome, yearNum, {
+        configuredRatePercent: currentYearSettings.ndflRate,
+        mainTaxableBase,
+        taxBrackets,
+      })
+    : {
+        tax: 0,
+        effectiveRate: 0,
+        marginalBrackets: [],
+        regime,
+      };
+
+  const depositsTax = depositTaxDetailed.tax;
   const totalTax = salaryTax + depositsTax;
+
+  // For 2027+ combined progressive regime, expose unified brackets when deposits are included
+  const brackets =
+    includeDeposits && regime === 'unified_2027_plus' && taxableDepositIncome > 0 && currentYearSettings.ndflRate <= 13
+      ? calculateProgressiveTaxDetailed(mainTaxableBase + taxableDepositIncome, yearNum, taxBrackets, 0).brackets
+      : salaryBrackets;
+
+  // Two-stage bank withholding vs FNS reconciliation (active for 2027+, zeroed for <= 2026)
+  const bankAgentRate =
+    currentYearSettings.ndflRate > 13 ? currentYearSettings.ndflRate / 100 : 0.13;
+  const perBank: BankTaxBreakdown[] = [];
+  let totalWithheldByBanks = 0;
+  let estimatedWithheldByBanks = 0;
+  let hasActualWithholding = false;
+
+  if (includeDeposits) {
+    for (const [bank, acc] of bankAccumulator.entries()) {
+      const estimatedWithheld =
+        regime === 'unified_2027_plus'
+          ? Math.round(Math.max(0, acc.incomeRub - currentYearSettings.limit) * bankAgentRate)
+          : 0;
+      const actualWithheld =
+        regime === 'unified_2027_plus' && acc.hasActualEntry
+          ? Math.round(acc.actualWithheldSum)
+          : null;
+      const effectiveWithheld =
+        regime === 'unified_2027_plus'
+          ? actualWithheld !== null
+            ? actualWithheld
+            : estimatedWithheld
+          : 0;
+
+      if (actualWithheld !== null) {
+        hasActualWithholding = true;
+      }
+      totalWithheldByBanks += effectiveWithheld;
+      estimatedWithheldByBanks += estimatedWithheld;
+
+      perBank.push({
+        bank,
+        incomeRub: acc.incomeRub,
+        estimatedWithheld,
+        actualWithheld,
+        effectiveWithheld,
+        isActual: actualWithheld !== null,
+      });
+    }
+    perBank.sort((a, b) => b.incomeRub - a.incomeRub);
+  }
+
+  const fnsDelta = regime === 'unified_2027_plus' ? depositsTax - totalWithheldByBanks : depositsTax;
+
+  const depositTaxBreakdown: DepositTaxBreakdown = {
+    year: yearNum,
+    regime,
+    limit: currentYearSettings.limit,
+    taxableDepositIncome,
+    mainTaxableBase,
+    totalDepositTaxFNS: depositsTax,
+    effectiveDepositRate: depositTaxDetailed.effectiveRate,
+    marginalBrackets: depositTaxDetailed.marginalBrackets,
+    totalWithheldByBanks,
+    estimatedWithheldByBanks,
+    hasActualWithholding,
+    fnsDelta,
+    paymentDeadlineYear: yearNum + 1,
+    perBank,
+  };
 
   const salaryNet = salaryGross - salaryTax;
   const depositsNet = depositsIncome - depositsTax;
@@ -89,6 +227,7 @@ export function calculateUnifiedFinance({
     totalNet,
     effectiveRate,
     depositLimit: currentYearSettings.limit,
-    brackets
+    brackets,
+    depositTaxBreakdown,
   };
 }
