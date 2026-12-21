@@ -1,6 +1,9 @@
 import React from 'react';
 import { Bitcoin as GenericBitcoin } from 'lucide-react';
-import { Bitcoin, Ethereum, Tether, Ton } from '@thesvg/react';
+import Bitcoin from '@thesvg/react/bitcoin';
+import Ethereum from '@thesvg/react/ethereum';
+import Tether from '@thesvg/react/tether';
+import Ton from '@thesvg/react/ton';
 import { cn } from '../../lib/utils';
 
 interface CryptoLogoProps {
