@@ -2,7 +2,7 @@ import { logger } from '../../lib/logger';
 import React, { useState, useEffect, useRef, Fragment } from 'react';
 import { db, syncWithFirebase } from '../../config/db';
 import { AppSettings } from '../../types';
-import { Shield, Fingerprint, Lock, ShieldUser, ChevronDown, Delete, ChevronRight, KeyRound } from 'lucide-react';
+import { Fingerprint, Lock, ShieldUser, ChevronDown, Delete, ChevronRight, KeyRound } from 'lucide-react';
 import { registerBiometricCredential, isBiometricsSupported, verifyBiometricCredential, getPasskeyUserName } from '../../lib/biometrics';
 import { auth } from '../../config/firebase';
 import { verifyPin, hashPin } from '../../lib/security';
@@ -10,12 +10,15 @@ import { showToast } from '../../lib/toast';
 import { cn } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { Dialog } from '@headlessui/react';
+import { useDataMode } from '../../context/DataModeContext';
+import { DemoGlassCover } from './DemoGlassCover';
 
 interface SecuritySettingsProps {
   appSettings: AppSettings;
 }
 
 export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
+  const { isDemo } = useDataMode();
   const lockSettings = appSettings.privacyLock;
   const isEnabled = lockSettings?.enabled || false;
 
@@ -23,11 +26,15 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
   const [isThisDeviceBound, setIsThisDeviceBound] = useState(false);
 
   useEffect(() => {
+    if (isDemo) {
+      setIsThisDeviceBound(false);
+      return;
+    }
     const localId = localStorage.getItem('localBiometricCredId');
     const ids = lockSettings?.credentialIds || (lockSettings?.credentialId ? [lockSettings.credentialId] : []);
      
     setIsThisDeviceBound(!!(localId && ids.includes(localId)));
-  }, [lockSettings?.credentialIds, lockSettings?.credentialId]);
+  }, [isDemo, lockSettings?.credentialIds, lockSettings?.credentialId]);
 
   const vibrate = (pattern: number | number[] = 50) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {
@@ -78,6 +85,10 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
   }, []);
 
   const updateLockSettings = async (updates: Partial<typeof lockSettings>) => {
+    if (isDemo) {
+      showToast('Недоступно в демо-режиме', 'info');
+      return;
+    }
     const current = appSettings.privacyLock || { enabled: false, pin: null, pinHash: null, useBiometrics: false, credentialId: null };
     await db.appSettings.update('main', {
       privacyLock: { ...current, ...updates },
@@ -88,6 +99,10 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
   };
 
   const handleToggle = async () => {
+    if (isDemo) {
+      showToast('Недоступно в демо-режиме', 'info');
+      return;
+    }
     if (isEnabled) {
       // Need current PIN verification before disabling
       setVerificationType('disable');
@@ -104,6 +119,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
   };
 
   const handlePinSubmit = async () => {
+    if (isDemo) return;
     // Verification flow
     if (verificationType !== null) {
       const currentInput = pinInput;
@@ -183,6 +199,10 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
   }, [pinConfirm, verificationType, step]);
 
   const handleToggleBiometrics = async () => {
+    if (isDemo) {
+      showToast('Недоступно в демо-режиме', 'info');
+      return;
+    }
     if (lockSettings?.useBiometrics) {
       await updateLockSettings({ useBiometrics: false, credentialId: null });
       localStorage.removeItem('isBiometricBound');
@@ -214,40 +234,50 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
   };
 
   return (
-    <section className="apple-card !overflow-visible p-4 sm:p-5 xl:p-6 h-full flex flex-col">
-      {/* Segment Header */}
-      <div className="flex items-center gap-4 mb-6">
-        <div className="w-12 h-12 rounded-2xl bg-primary-500/10 flex items-center justify-center shrink-0">
-          <ShieldUser className="w-6 h-6 text-primary-500 stroke-[1.5px]" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-base font-bold tracking-tight text-slate-950 dark:text-white truncate">
-            Безопасность
-          </h3>
-          <p className="text-[11px] lg:text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate pr-2">
-            Face ID и код-пароль
-          </p>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        {!isEnabled ? (
-          /* PASCODE DISABLED: CTA Layout */
-          <div className="flex flex-col items-center justify-center p-5 bg-slate-50/40 dark:bg-slate-900/10 rounded-3xl border border-slate-100 dark:border-white/[0.04] text-center max-w-[280px] mx-auto">
-            <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-900 flex items-center justify-center mb-3 border border-slate-200/40 dark:border-white/5 shadow-inner">
-              <Lock className="w-5 h-5 text-slate-400 dark:text-slate-500 stroke-[1.5px]" />
+    <>
+      <DemoGlassCover
+        isDemo={isDemo}
+        sectionClassName={isDemo ? undefined : '!overflow-visible'}
+      >
+        {/* Segment Header */}
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-primary-500/10 flex items-center justify-center shrink-0">
+              <ShieldUser className="w-6 h-6 text-primary-500 stroke-[1.5px]" />
             </div>
-            <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-1">Код-пароль не установлен</h4>
-            <p className="text-[10px] text-slate-500 leading-normal mb-4">
-              Защитите запуск приложения и финансовые показатели от посторонних.
-            </p>
-            <button
-              onClick={handleToggle}
-              className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white text-[11px] font-bold rounded-xl active:scale-95 shadow-md shadow-primary-500/10 hover:shadow-primary-500/20 transition-all flex items-center gap-2 cursor-pointer outline-none"
-            >
-              <span>Включить защиту</span>
-            </button>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold tracking-tight text-slate-950 dark:text-white truncate">
+                Безопасность
+              </h3>
+              <p className="text-[11px] lg:text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate pr-2">
+                Face ID и код-пароль
+              </p>
+            </div>
           </div>
+        </div>
+
+        <div className="space-y-3">
+          {!isEnabled ? (
+            /* PASCODE DISABLED: CTA Layout */
+            <div className="flex flex-col items-center justify-center p-5 bg-slate-50/40 dark:bg-slate-900/10 rounded-3xl border border-slate-100 dark:border-white/[0.04] text-center max-w-[280px] mx-auto">
+              <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-900 flex items-center justify-center mb-3 border border-slate-200/40 dark:border-white/5 shadow-inner">
+                <Lock className="w-5 h-5 text-slate-400 dark:text-slate-500 stroke-[1.5px]" />
+              </div>
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-1">Код-пароль не установлен</h4>
+              <p className="text-[10px] text-slate-500 leading-normal mb-4">
+                {isDemo
+                  ? 'Настройка PIN-кода и биометрии недоступна в демо-режиме и не затрагивает реальное устройство.'
+                  : 'Защитите запуск приложения и финансовые показатели от посторонних.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleToggle}
+                disabled={isDemo}
+                className="px-4 py-2 bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary-500 text-white text-[11px] font-bold rounded-xl active:scale-95 shadow-md shadow-primary-500/10 hover:shadow-primary-500/20 transition-all flex items-center gap-2 cursor-pointer outline-none"
+              >
+                <span>Включить защиту</span>
+              </button>
+            </div>
         ) : (
           /* PASSCODE ENABLED: iOS/Telegram Glassmorphic Pane Layout */
           <div className="space-y-3">
@@ -256,13 +286,18 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
               {/* Row 1: Изменить код-пароль */}
               <button
                 type="button"
+                disabled={isDemo}
                 onClick={() => {
+                  if (isDemo) {
+                    showToast('Недоступно в демо-режиме', 'info');
+                    return;
+                  }
                   setVerificationType('change');
                   setPinInput('');
                   setPinConfirm('');
                   setShowPinSetup(true);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-slate-100/50 dark:hover:bg-white/5 rounded-xl transition-all cursor-pointer text-left active:scale-[0.98]"
+                className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-slate-100/50 dark:hover:bg-white/5 rounded-xl transition-all cursor-pointer text-left active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <div className="flex items-center gap-2.5">
                   <div className="w-7 h-7 rounded-lg bg-primary-500/10 flex items-center justify-center text-primary-500 shrink-0">
@@ -281,8 +316,9 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
               {/* Row 2: Выключить код-пароль */}
               <button
                 type="button"
+                disabled={isDemo}
                 onClick={handleToggle}
-                className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-rose-500/5 dark:hover:bg-rose-500/10 rounded-xl transition-all cursor-pointer text-left active:scale-[0.98]"
+                className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-rose-500/5 dark:hover:bg-rose-500/10 rounded-xl transition-all cursor-pointer text-left active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <div className="flex items-center gap-2.5">
                   <div className="w-7 h-7 rounded-lg bg-rose-500/10 flex items-center justify-center text-rose-500 shrink-0">
@@ -298,11 +334,22 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
             {/* Auto-lock Group Block (Auto-lock / Автоблокировка) */}
             <div className="bg-slate-50/50 dark:bg-slate-900/40 rounded-2xl border border-slate-200/50 dark:border-white/[0.05] p-0.5 relative" ref={dropdownRef}>
               <div 
-                className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-slate-100/50 dark:hover:bg-white/5 rounded-xl transition-all cursor-pointer text-left active:scale-[0.98]"
-                onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                className={cn(
+                  "w-full flex items-center justify-between px-3 py-2.5 hover:bg-slate-100/50 dark:hover:bg-white/5 rounded-xl transition-all text-left",
+                  isDemo ? "opacity-50 cursor-not-allowed" : "cursor-pointer active:scale-[0.98]"
+                )}
+                onClick={() => {
+                  if (isDemo) {
+                    showToast('Недоступно в демо-режиме', 'info');
+                    return;
+                  }
+                  setIsDropdownOpen(!isDropdownOpen);
+                }}
                 role="button"
-                tabIndex={0}
+                tabIndex={isDemo ? -1 : 0}
+                aria-disabled={isDemo}
                 onKeyDown={(e) => {
+                  if (isDemo) return;
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     setIsDropdownOpen(!isDropdownOpen);
@@ -378,10 +425,11 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                   <button
                     type="button"
                     role="switch"
+                    disabled={isDemo}
                     aria-checked={!!lockSettings?.useBiometrics}
                     onClick={handleToggleBiometrics}
                     className={cn(
-                      "w-10 h-[22px] rounded-full transition-colors duration-200 relative flex items-center p-[2px] outline-none shrink-0 cursor-pointer active:scale-95 after:content-[''] after:absolute after:-inset-y-2.5 after:-inset-x-1.5",
+                      "w-10 h-[22px] rounded-full transition-colors duration-200 relative flex items-center p-[2px] outline-none shrink-0 cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed after:content-[''] after:absolute after:-inset-y-2.5 after:-inset-x-1.5",
                       lockSettings?.useBiometrics ? "bg-primary-500" : "bg-[#E9E9EA] dark:bg-[#39393D]"
                     )}
                   >
@@ -411,7 +459,12 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                           {lockSettings.credentialIds && lockSettings.credentialIds.length > 1 && (
                             <button
                               type="button"
+                              disabled={isDemo}
                               onClick={async () => {
+                                if (isDemo) {
+                                  showToast('Недоступно в демо-режиме', 'info');
+                                  return;
+                                }
                                 const localId = localStorage.getItem('localBiometricCredId');
                                 if (!localId) return;
                                 try {
@@ -424,7 +477,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                                   showToast('Ошибка сброса устройств', 'error');
                                 }
                               }}
-                              className="relative text-[8px] font-black uppercase tracking-wider text-rose-500 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 rounded-md h-6 flex items-center cursor-pointer shadow-sm hover:shadow active:scale-95 transition-all outline-none after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1"
+                              className="relative text-[8px] font-black uppercase tracking-wider text-rose-500 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 rounded-md h-6 flex items-center cursor-pointer shadow-sm hover:shadow active:scale-95 transition-all outline-none disabled:opacity-50 disabled:cursor-not-allowed after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1"
                             >
                               Сбросить остальные
                             </button>
@@ -436,7 +489,12 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                       ) : (
                         <button
                           type="button"
+                          disabled={isDemo}
                           onClick={async () => {
+                            if (isDemo) {
+                              showToast('Недоступно в демо-режиме', 'info');
+                              return;
+                            }
                             try {
                               const currentIds = lockSettings.credentialIds || (lockSettings.credentialId ? [lockSettings.credentialId] : []);
                               
@@ -476,7 +534,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
                               showToast('Ошибка регистрации ключа устройства', 'error');
                             }
                           }}
-                          className="relative text-[8px] font-black uppercase tracking-wider text-deposit-500 hover:text-deposit-600 transition-colors bg-deposit-500/10 hover:bg-deposit-500/20 px-2 py-1 rounded-md h-6 flex items-center cursor-pointer shadow-sm hover:shadow active:scale-95 transition-all outline-none after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1"
+                          className="relative text-[8px] font-black uppercase tracking-wider text-deposit-500 hover:text-deposit-600 transition-colors bg-deposit-500/10 hover:bg-deposit-500/20 px-2 py-1 rounded-md h-6 flex items-center cursor-pointer shadow-sm hover:shadow active:scale-95 transition-all outline-none disabled:opacity-50 disabled:cursor-not-allowed after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1"
                         >
                           Привязать это устройство
                         </button>
@@ -494,6 +552,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
           </div>
         )}
       </div>
+      </DemoGlassCover>
 
       {/* PIN Setup Modal Portal (Headless UI Dialog + Framer Motion) */}
       <AnimatePresence>
@@ -623,7 +682,7 @@ export function SecuritySettings({ appSettings }: SecuritySettingsProps) {
           </Dialog>
         )}
       </AnimatePresence>
-    </section>
+    </>
   );
 }
 

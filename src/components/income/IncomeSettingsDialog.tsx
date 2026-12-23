@@ -296,31 +296,31 @@ export function IncomeSettingsDialog({
                 className="relative bg-white dark:bg-slate-950 w-full max-w-[440px] lg:max-w-[480px] rounded-t-[32px] sm:rounded-[32px] shadow-2xl border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] pointer-events-auto overflow-hidden transform-gpu will-change-[transform,opacity]"
               >
                 {/* Header — Assets reference anatomy */}
-                <div className="px-6 py-5 sm:px-8 sm:py-6 border-b border-slate-200 dark:border-slate-800 shrink-0">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
+                <div className="px-5 py-4 sm:px-7 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-primary-100 dark:bg-primary-500/15 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0">
+                      <SlidersHorizontal className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2px]" />
+                    </div>
+                    <div className="flex flex-col justify-center min-w-0">
                       <Dialog.Title
                         as="h3"
-                        className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3"
+                        className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight truncate"
                       >
-                        <div className="w-8 h-8 rounded-lg bg-primary-100 dark:bg-primary-500/20 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0">
-                          <SlidersHorizontal className="w-4 h-4 stroke-[2.5px]" />
-                        </div>
-                        <span className="truncate">Настройки доходов</span>
+                        Настройки доходов
                       </Dialog.Title>
-                      <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1 truncate">
+                      <p className="text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs font-medium leading-tight mt-0.5 truncate">
                         Базовый оклад и системные премии
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      aria-label="Закрыть"
-                      onClick={onClose}
-                      className="relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer -mt-4 -mr-2 sm:-mr-4 shrink-0 after:content-[''] after:absolute after:-inset-1.5"
-                    >
-                      <X className="w-5 h-5 text-slate-500" />
-                    </button>
                   </div>
+                  <button
+                    type="button"
+                    aria-label="Закрыть"
+                    onClick={onClose}
+                    className="w-9 h-9 shrink-0 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer relative after:content-[''] after:absolute after:-inset-1.5"
+                  >
+                    <X className="w-5 h-5 text-slate-500" />
+                  </button>
                 </div>
 
                 {/* Body */}

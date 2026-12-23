@@ -1,7 +1,7 @@
 import { logger } from '../../lib/logger';
 import React, { useState, Fragment, useEffect, useRef, useId } from "react";
 import { Dialog, Combobox, Transition } from "@headlessui/react";
-import { Bitcoin, ChevronDown, X, Calendar as CalendarIcon , Save } from "lucide-react";
+import { Bitcoin, ChevronDown, X, Calendar as CalendarIcon, Save, Coins, Hash, Wallet, TrendingUp, Info } from "lucide-react";
 import { CryptoAsset } from "../../types";
 import { db, emitSyncEvent, syncWithFirebase } from "../../config/db";
 import { cn, maskDateInput, toISOLocalDate, parseISOLocalDate } from "../../lib/utils";
@@ -371,39 +371,48 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
       >
         <Dialog.Panel as={Fragment}>
           <motion.div
-            initial={{ opacity: 0, y: 48, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 32, scale: 0.98, transition: { duration: 0.18, ease: "easeInOut" } }}
-            transition={{ type: "spring", stiffness: 380, damping: 32, mass: 0.8 }}
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16, transition: { duration: 0.16, ease: "easeInOut" } }}
+            transition={{ type: "spring", stiffness: 420, damping: 36, mass: 0.8 }}
             style={keyboardPanelStyle}
-            className="w-full max-w-xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] relative transform-gpu will-change-[transform,opacity]"
+            className="w-full max-w-xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] relative"
           >
             <div
               className={cn(
-                "border-b border-slate-200 dark:border-slate-800 flex flex-col relative z-10 shrink-0",
-                isKeyboardOpen ? "px-5 py-3 gap-1" : "px-6 py-5 sm:px-8 sm:py-5 gap-4"
+                "border-b border-slate-200 dark:border-slate-800 flex flex-col relative z-10 shrink-0 bg-white dark:bg-slate-950",
+                isKeyboardOpen ? "px-5 py-3 gap-1" : "px-5 py-4 sm:px-7 sm:py-5 gap-4"
               )}
             >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-500/20 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
-                      <Bitcoin className="w-4 h-4 stroke-[2.5px]" />
-                    </div>
-                    {assetToEdit ? "Редактировать крипту" : "Новый криптоактив"}
-                  </h3>
-                  {!isKeyboardOpen && (
-                    <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">Информация об активе в портфеле</p>
-                  )}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={cn(
+                      "rounded-xl bg-amber-100 dark:bg-amber-500/15 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0",
+                      isKeyboardOpen ? "w-8 h-8 rounded-lg" : "w-10 h-10 sm:w-11 sm:h-11"
+                    )}
+                  >
+                    <Bitcoin className={cn("stroke-[2px]", isKeyboardOpen ? "w-4 h-4" : "w-5 h-5 sm:w-6 sm:h-6")} />
+                  </div>
+                  <div className="flex flex-col justify-center min-w-0">
+                    <Dialog.Title
+                      as="h3"
+                      className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight truncate"
+                    >
+                      {assetToEdit ? "Редактировать крипту" : "Новый криптоактив"}
+                    </Dialog.Title>
+                    {!isKeyboardOpen && (
+                      <p className="text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs font-medium leading-tight mt-0.5 truncate">
+                        Информация об активе в портфеле
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => safeClose()}
                   aria-label="Закрыть"
-                  className={cn(
-                    "p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-all active:scale-90 cursor-pointer -mr-2 sm:-mr-4 relative z-20 after:content-[''] after:absolute after:-inset-1.5",
-                    !isKeyboardOpen && "-mt-4"
-                  )}
+                  className="w-9 h-9 shrink-0 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer relative z-20 after:content-[''] after:absolute after:-inset-1.5"
                 >
                   <X className="w-5 h-5 text-slate-500" />
                 </button>
@@ -411,10 +420,10 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
             </div>
 
             <form onSubmit={handleSubmit} className="flex flex-col shrink min-h-0 relative">
-              <div ref={modalBodyRef} className="shrink min-h-0 overflow-y-auto overscroll-contain custom-scrollbar [scrollbar-gutter:stable] relative">
-                <div className="p-6 sm:p-8 flex flex-col gap-6 flex-shrink-0">
+              <div ref={modalBodyRef} className="shrink min-h-0 overflow-y-auto overscroll-contain [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] relative">
+                <div className="px-5 py-4 sm:px-7 sm:py-6 flex flex-col gap-4 sm:gap-5 flex-shrink-0">
                 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                     <Combobox
                       value={formData.ticker || ""}
                       onChange={(val) => {
@@ -423,8 +432,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                       }}
                     >
                     {({ open }) => (
-                  <div className={cn("space-y-2 relative", open ? "z-[60]" : "z-30")}>
-                    <label htmlFor={`${fieldId}-ticker`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <div className={cn("space-y-1.5 relative", open ? "z-[60]" : "z-30")}>
+                    <label htmlFor={`${fieldId}-ticker`} className="h-5 flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                      <Coins className="w-3.5 h-3.5 text-amber-500 stroke-[1.5px] shrink-0" />
                       Тикер
                     </label>
                       <div ref={comboboxRef} className="relative">
@@ -483,8 +493,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     )}
                     </Combobox>
 
-                  <div className="space-y-2">
-                    <label htmlFor={`${fieldId}-quantity`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <div className="space-y-1.5">
+                    <label htmlFor={`${fieldId}-quantity`} className="h-5 flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                      <Hash className="w-3.5 h-3.5 text-amber-500 stroke-[1.5px] shrink-0" />
                       Количество
                     </label>
                     <div className="flex items-center h-[46px] rounded-ui border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 focus-within:ring-4 focus-within:ring-primary-500/10 focus-within:border-primary-500 dark:focus-within:border-primary-500 transition-all overflow-hidden">
@@ -529,9 +540,10 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label htmlFor={`${fieldId}-amount`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                  <div className="space-y-1.5">
+                    <label htmlFor={`${fieldId}-amount`} className="h-5 flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                      <Wallet className="w-3.5 h-3.5 text-amber-500 stroke-[1.5px] shrink-0" />
                       Вложено, ₽
                     </label>
                     <div className="relative">
@@ -587,8 +599,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                     </div>
                   </div>
                   
-                  <div className="space-y-2 relative z-20">
-                    <label htmlFor={`${fieldId}-purchase-date`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  <div className="space-y-1.5 relative z-20">
+                    <label htmlFor={`${fieldId}-purchase-date`} className="h-5 flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                      <CalendarIcon className="w-3.5 h-3.5 text-amber-500 stroke-[1.5px] shrink-0" />
                       Дата покупки
                     </label>
                     <div className="relative w-full group">
@@ -647,8 +660,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <label htmlFor={`${fieldId}-purchase-rate`} className="min-h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-snug">
+                <div className="space-y-1.5">
+                  <label htmlFor={`${fieldId}-purchase-rate`} className="min-h-5 flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest leading-snug">
+                    <TrendingUp className="w-3.5 h-3.5 text-amber-500 stroke-[1.5px] shrink-0" />
                     {isUsdt
                       ? "Курс покупки, ₽ (Опционально)"
                       : "Курс покупки, USDT (Опционально)"}
@@ -723,8 +737,9 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <label htmlFor={`${fieldId}-comment`} className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                <div className="space-y-1.5">
+                  <label htmlFor={`${fieldId}-comment`} className="h-5 flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                    <Info className="w-3.5 h-3.5 text-amber-500 stroke-[1.5px] shrink-0" />
                     Комментарий (Опционально)
                   </label>
                   <textarea
@@ -742,7 +757,7 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                 </div>
                 </div>
                 {formError && (
-                  <p className="px-6 pb-4 sm:px-8 text-xs font-medium text-rose-500 dark:text-rose-400">
+                  <p className="px-5 pb-3 sm:px-7 text-xs font-medium text-rose-500 dark:text-rose-400">
                     {formError}
                   </p>
                 )}
@@ -751,8 +766,8 @@ export function CryptoForm({ onClose, assetToEdit }: CryptoFormProps) {
                 className={cn(
                   "shrink-0 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20",
                   isKeyboardOpen
-                    ? "px-4 py-2.5"
-                    : "px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6"
+                    ? "px-5 py-2.5"
+                    : "px-5 sm:px-7 pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] sm:py-5"
                 )}
               >
                 <button

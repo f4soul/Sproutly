@@ -1,11 +1,21 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, syncWithFirebase } from '../config/db';
+import {
+  DEMO_USER_ID,
+  getActiveDb,
+  getDataMode,
+  getDbForMode,
+  isDemoMode,
+  registerPreSwitchHook,
+  syncWithFirebase,
+  trackModeOperation,
+} from '../config/db';
 import { AppState, YearData } from '../types';
 import { generateDefaultYear } from '../lib/helpers';
 import { DEFAULT_TAX_BRACKETS } from '../lib/constants';
 import { logger } from '../lib/logger';
 import { useAuthSync } from './AuthSyncContext';
+import { useDataMode } from './DataModeContext';
 
 interface IncomeContextType {
   state: AppState;
@@ -19,14 +29,9 @@ const IncomeContext = createContext<IncomeContextType | null>(null);
 const getInitialState = (): AppState => {
   const currentYear = new Date().getFullYear();
   const years: Record<number, YearData> = {
-    2024: generateDefaultYear(2024),
-    2025: generateDefaultYear(2025),
-    2026: generateDefaultYear(2026),
-    2027: generateDefaultYear(2027),
+    [currentYear - 1]: generateDefaultYear(currentYear - 1),
+    [currentYear]: generateDefaultYear(currentYear),
   };
-  if (!years[currentYear]) {
-    years[currentYear] = generateDefaultYear(currentYear);
-  }
   return {
     years,
     activeYear: currentYear,
@@ -71,6 +76,7 @@ const normalizeIncomeState = (data: any): AppState => {
 };
 
 export const IncomeProvider = ({ children }: { children: ReactNode }) => {
+  const { mode, epoch, isDemo } = useDataMode();
   const [optimisticState, setOptimisticState] = useState<(AppState & { updatedAt?: number; userId?: string }) | null>(null);
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const { user } = useAuthSync();
@@ -80,9 +86,18 @@ export const IncomeProvider = ({ children }: { children: ReactNode }) => {
   // Read immediately from Dexie on cold start without waiting for Firebase Auth to resolve.
   // Returns `undefined` while Dexie is reading IndexedDB, `null` if no record exists, or the record object.
   const dbState = useLiveQuery(
-    () => db.incomeState.get('main').then((record) => record ?? null),
-    []
+    () => getActiveDb().incomeState.get('main').then((record) => record ?? null),
+    [mode, epoch]
   );
+
+  // Reset optimistic state and pending debounce timer on mode/epoch switch
+  useEffect(() => {
+    setOptimisticState(null);
+    if (syncTimeoutRef.current) {
+      clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+  }, [mode, epoch]);
 
   // Reset optimistic state only when switching between actual authenticated accounts or logging out
   useEffect(() => {
@@ -102,8 +117,8 @@ export const IncomeProvider = ({ children }: { children: ReactNode }) => {
       return optimisticState ? normalizeIncomeState(optimisticState) : getInitialState();
     }
 
-    // Verify record does not belong to a different authenticated user
-    if (userUid !== null && dbState.userId && dbState.userId !== 'guest' && dbState.userId !== userUid) {
+    // Verify record does not belong to a different authenticated user (skipped in demo sandbox)
+    if (!isDemo && userUid !== null && dbState.userId && dbState.userId !== 'guest' && dbState.userId !== userUid) {
       return optimisticState ? normalizeIncomeState(optimisticState) : getInitialState();
     }
 
@@ -115,7 +130,7 @@ export const IncomeProvider = ({ children }: { children: ReactNode }) => {
     }
 
     return normalizeIncomeState(dbState);
-  }, [dbState, optimisticState, userUid]);
+  }, [dbState, optimisticState, userUid, isDemo]);
 
   // Keep refs synchronized with the latest state and auth user so rapid consecutive updates
   // or memoized handlers never read a stale closure and overwrite previous edits.
@@ -128,26 +143,52 @@ export const IncomeProvider = ({ children }: { children: ReactNode }) => {
   const hasPendingSyncRef = useRef(false);
 
   useEffect(() => {
-    const flushPendingSync = () => {
-      if (!hasPendingSyncRef.current || !userUidRef.current) return;
+    const flushPendingSync = async () => {
+      if (isDemoMode() || !hasPendingSyncRef.current || !userUidRef.current) return;
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
         syncTimeoutRef.current = null;
       }
       hasPendingSyncRef.current = false;
-      syncWithFirebase().catch((e) => logger.error('Flush sync failed', e));
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        flushPendingSync();
+      try {
+        await syncWithFirebase();
+      } catch (e) {
+        logger.error('Flush sync failed', e);
       }
     };
 
-    window.addEventListener('pagehide', flushPendingSync);
+    const unregisterPreSwitch = registerPreSwitchHook(async (fromMode) => {
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      if (fromMode === 'live' && hasPendingSyncRef.current && userUidRef.current) {
+        hasPendingSyncRef.current = false;
+        try {
+          await syncWithFirebase();
+        } catch (e) {
+          logger.error('Pre-switch income flush sync failed', e);
+        }
+      } else {
+        hasPendingSyncRef.current = false;
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingSync();
+      }
+    };
+
+    const handlePageHide = () => {
+      void flushPendingSync();
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      window.removeEventListener('pagehide', flushPendingSync);
+      unregisterPreSwitch();
+      window.removeEventListener('pagehide', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
@@ -157,22 +198,26 @@ export const IncomeProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const setState = React.useCallback((newStateOrUpdater: AppState | ((prevState: AppState) => AppState)) => {
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
     const baseState = latestStateRef.current;
     const newState = typeof newStateOrUpdater === 'function' ? newStateOrUpdater(baseState) : newStateOrUpdater;
-    const activeUid = userUidRef.current;
-    const stateWithTime = { ...newState, updatedAt: Date.now(), userId: activeUid || 'guest' };
+    const activeUid = activeMode === 'demo' ? DEMO_USER_ID : (userUidRef.current || 'guest');
+    const stateWithTime = { ...newState, updatedAt: Date.now(), userId: activeUid };
 
     latestStateRef.current = newState;
     setOptimisticState(stateWithTime);
 
-    db.incomeState.put({ ...stateWithTime, id: 'main' }).then(() => {
-      if (userUidRef.current) {
+    trackModeOperation(activeMode, targetDb.incomeState.put({ ...stateWithTime, id: 'main' })).then(() => {
+      if (activeMode === 'live' && userUidRef.current && !isDemoMode()) {
         hasPendingSyncRef.current = true;
         if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
         syncTimeoutRef.current = setTimeout(() => {
           syncTimeoutRef.current = null;
           hasPendingSyncRef.current = false;
-          syncWithFirebase().catch((e) => logger.error('Sync failed', e));
+          if (!isDemoMode()) {
+            syncWithFirebase().catch((e) => logger.error('Sync failed', e));
+          }
         }, 5000);
       }
     }).catch((e) => {

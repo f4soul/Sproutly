@@ -2,7 +2,8 @@ import { logger } from '../../lib/logger';
 import React, { useEffect, useRef } from 'react';
 import { driver } from 'driver.js';
 import 'driver.js/dist/driver.css';
-import { db } from '../../config/db';
+import { getActiveDb, getDataMode, getDbForMode, trackModeOperation } from '../../config/db';
+import { useDataMode } from '../../context/DataModeContext';
 import { showToast } from '../../lib/toast';
 import { useLiveQuery } from 'dexie-react-hooks';
 import ReactDOMServer from 'react-dom/server';
@@ -14,10 +15,12 @@ interface AppTourProps {
 }
 
 export const AppTour: React.FC<AppTourProps> = ({ activeTab, isLocked = false }) => {
-  const appSettings = useLiveQuery(() => db.appSettings.get('main'));
+  const { mode, epoch } = useDataMode();
+  const appSettings = useLiveQuery(() => getActiveDb().appSettings.get('main'), [mode, epoch]);
   const shownThisSession = useRef({ dashboard: false, deposits: false, ndfl: false });
   const driverInstance = useRef<any>(null);
   const cancelledDueToLockRef = useRef<boolean>(false);
+  const cancelledDueToSwitchRef = useRef<boolean>(false);
 
   // Sync DB completion state with session state
   useEffect(() => {
@@ -177,37 +180,58 @@ export const AppTour: React.FC<AppTourProps> = ({ activeTab, isLocked = false })
     }
   }, [isLocked]);
 
+  // Cancel active tour without persisting when data mode or epoch switches
+  useEffect(() => {
+    cancelledDueToSwitchRef.current = false;
+    shownThisSession.current = { dashboard: false, deposits: false, ndfl: false };
+    return () => {
+      if (driverInstance.current) {
+        cancelledDueToSwitchRef.current = true;
+        driverInstance.current.destroy();
+        driverInstance.current = null;
+      }
+    };
+  }, [mode, epoch]);
+
   useEffect(() => {
     if (!appSettings || isLocked) return;
 
+    const capturedMode = mode;
     let timerId: any = null;
 
     let skippedTour = false;
 
     const finalizeTour = async (tab: string) => {
+      if (getDataMode() !== capturedMode) return;
+      const targetDb = getDbForMode(capturedMode);
       try {
-        const settings = await db.appSettings.get('main');
-        if (settings) {
-          const updated = { ...settings, updatedAt: Date.now() };
-          if (skippedTour) {
-            updated.tourCompleted = true;
-            updated.tourCompletedAssets = true;
-            updated.tourCompletedIncome = true;
-            showToast('Подсказки полностью отключены', 'success');
-          } else {
-            if (tab === 'dashboard') {
-              updated.tourCompleted = true;
-              showToast('Обучение по Дашборду завершено', 'success');
-            } else if (tab === 'deposits') {
-              updated.tourCompletedAssets = true;
-              showToast('Обучение по Активам завершено', 'success');
-            } else if (tab === 'ndfl') {
-              updated.tourCompletedIncome = true;
-              showToast('Обучение по Доходам завершено', 'success');
+        await trackModeOperation(
+          capturedMode,
+          (async () => {
+            const settings = await targetDb.appSettings.get('main');
+            if (settings) {
+              const updated = { ...settings, updatedAt: Date.now() };
+              if (skippedTour) {
+                updated.tourCompleted = true;
+                updated.tourCompletedAssets = true;
+                updated.tourCompletedIncome = true;
+                showToast('Подсказки полностью отключены', 'success');
+              } else {
+                if (tab === 'dashboard') {
+                  updated.tourCompleted = true;
+                  showToast('Обучение по Дашборду завершено', 'success');
+                } else if (tab === 'deposits') {
+                  updated.tourCompletedAssets = true;
+                  showToast('Обучение по Активам завершено', 'success');
+                } else if (tab === 'ndfl') {
+                  updated.tourCompletedIncome = true;
+                  showToast('Обучение по Доходам завершено', 'success');
+                }
+              }
+              await targetDb.appSettings.put(updated);
             }
-          }
-          await db.appSettings.put(updated);
-        }
+          })()
+        );
       } catch (e) {
         logger.error('Failed to update final tour progress', e);
       }
@@ -234,7 +258,7 @@ export const AppTour: React.FC<AppTourProps> = ({ activeTab, isLocked = false })
         },
         onDestroyed: () => {
           document.body.classList.remove('overflow-hidden');
-          if (!cancelledDueToLockRef.current) {
+          if (!cancelledDueToLockRef.current && !cancelledDueToSwitchRef.current) {
             finalizeTour(tab);
           } else {
              // Reset shown flags so it can show again later when unlocked
@@ -312,11 +336,13 @@ export const AppTour: React.FC<AppTourProps> = ({ activeTab, isLocked = false })
       if (timerId) clearTimeout(timerId);
       if (driverInstance.current) {
          // Cleanup if unmounted midway
+         cancelledDueToSwitchRef.current = true;
          driverInstance.current.destroy();
+         driverInstance.current = null;
       }
     };
      
-  }, [activeTab, appSettings, isLocked]);
+  }, [activeTab, appSettings, isLocked, mode, epoch]);
 
   return null;
 };

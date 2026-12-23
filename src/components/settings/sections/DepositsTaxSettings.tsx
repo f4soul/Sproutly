@@ -3,13 +3,15 @@ import { Dialog } from '@headlessui/react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ReceiptRussianRuble, Plus, ChevronRight, Trash2, X, Check } from 'lucide-react';
 import { useSettings } from '../../../context/SettingsContext';
-import { db, syncWithFirebase } from '../../../config/db';
+import { enqueueDeletionIfLive, getDataMode, getDbForMode, syncWithFirebase, trackModeOperation } from '../../../config/db';
 import { formatCurrency } from '../../../lib/taxCalculator';
 import { sanitizeDecimalInput } from '../../../lib/numberInput';
 import { showToast } from '../../../lib/toast';
 import { useModalScrollLock } from '../../../lib/useModalScrollLock';
 import { getDefaultDepositTaxLimit } from '../../../lib/constants';
+import { cn } from '../../../lib/utils';
 import { TaxYearSettings } from '../../../types';
+import { PeriodDrumList, PeriodDrumListHandle } from './PeriodDrumList';
 
 export function DepositsTaxSettings() {
   const { taxSettings } = useSettings();
@@ -19,6 +21,7 @@ export function DepositsTaxSettings() {
   const [yearToDelete, setYearToDelete] = useState<number | null>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
+  const drumRef = useRef<PeriodDrumListHandle>(null);
   useModalScrollLock(editingYear !== null || yearToDelete !== null, modalBodyRef);
 
   const addYear = async () => {
@@ -33,58 +36,83 @@ export function DepositsTaxSettings() {
       return;
     }
 
-    await db.taxYearSettings.put({
-      year: nextYear,
-      limit: getDefaultDepositTaxLimit(nextYear),
-      ndflRate: 13,
-      updatedAt: Date.now(),
-    });
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    await trackModeOperation(
+      activeMode,
+      targetDb.taxYearSettings.put({
+        year: nextYear,
+        limit: getDefaultDepositTaxLimit(nextYear),
+        ndflRate: 13,
+        updatedAt: Date.now(),
+      })
+    );
     setNewYear(nextYear + 1);
     setEditingYear(nextYear);
+    requestAnimationFrame(() => drumRef.current?.scrollToTop());
     showToast(`Период ${nextYear} добавлен`);
-    syncWithFirebase();
+    if (activeMode === 'live') {
+      syncWithFirebase();
+    }
   };
 
   const restore2024 = async () => {
     if (taxSettings.find((s: TaxYearSettings) => s.year === 2024)) return;
-    await db.taxYearSettings.put({
-      year: 2024,
-      limit: getDefaultDepositTaxLimit(2024),
-      ndflRate: 13,
-      updatedAt: Date.now(),
-    });
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    await trackModeOperation(
+      activeMode,
+      targetDb.taxYearSettings.put({
+        year: 2024,
+        limit: getDefaultDepositTaxLimit(2024),
+        ndflRate: 13,
+        updatedAt: Date.now(),
+      })
+    );
     showToast('Период 2024 восстановлен');
-    syncWithFirebase();
+    if (activeMode === 'live') {
+      syncWithFirebase();
+    }
   };
 
   const updateYearSetting = async (year: number, field: keyof TaxYearSettings, value: number) => {
-    await db.taxYearSettings.update(year, {
-      [field]: Math.max(0, Number.isFinite(value) ? value : 0),
-      updatedAt: Date.now(),
-    } as Partial<TaxYearSettings>);
-    syncWithFirebase();
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    await trackModeOperation(
+      activeMode,
+      targetDb.taxYearSettings.update(year, {
+        [field]: Math.max(0, Number.isFinite(value) ? value : 0),
+        updatedAt: Date.now(),
+      } as Partial<TaxYearSettings>)
+    );
+    if (activeMode === 'live') {
+      syncWithFirebase();
+    }
   };
 
   const confirmDeleteYear = async () => {
     if (yearToDelete !== null) {
-      await db.taxYearSettings.delete(yearToDelete);
+      const activeMode = getDataMode();
+      const targetDb = getDbForMode(activeMode);
+      const targetYear = yearToDelete;
+      await trackModeOperation(
+        activeMode,
+        (async () => {
+          await targetDb.taxYearSettings.delete(targetYear);
+          if (activeMode === 'live') {
+            await enqueueDeletionIfLive('taxYearSettings', targetYear);
+          }
+        })()
+      );
 
-      const { auth } = await import('../../../config/firebase');
-      const user = auth.currentUser;
-      if (user) {
-        await db.deletedQueue.put({
-          collection: 'taxYearSettings',
-          docId: `${user.uid}_${yearToDelete}`,
-          timestamp: Date.now(),
-        });
-      }
-
-      if (editingYear === yearToDelete) {
+      if (editingYear === targetYear) {
         setEditingYear(null);
       }
       setYearToDelete(null);
       showToast('Период удален');
-      syncWithFirebase();
+      if (activeMode === 'live') {
+        syncWithFirebase();
+      }
     }
   };
 
@@ -93,10 +121,15 @@ export function DepositsTaxSettings() {
       ? taxSettings.find((s: TaxYearSettings) => s.year === editingYear) || null
       : null;
 
+  const currentYear = new Date().getFullYear();
+  const sortedTaxSettings = taxSettings
+    .slice()
+    .sort((a: TaxYearSettings, b: TaxYearSettings) => b.year - a.year);
+
   return (
     <>
-      <section className="apple-card p-4 sm:p-5 xl:p-6 space-y-6 flex flex-col">
-        <div className="flex items-center justify-between mb-4 h-12">
+      <section className="apple-card p-4 sm:p-5 xl:p-6 flex flex-col gap-5">
+        <div className="flex items-center justify-between gap-3 h-12">
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-deposit-500/10 flex items-center justify-center shrink-0">
               <ReceiptRussianRuble className="w-6 h-6 text-deposit-600 stroke-[1.5px]" />
@@ -115,74 +148,90 @@ export function DepositsTaxSettings() {
               <button
                 type="button"
                 onClick={restore2024}
-                className="px-3 md:px-4 py-2 bg-slate-50 dark:bg-slate-800/50 text-deposit-600 dark:text-deposit-400 text-[11px] lg:text-xs font-bold rounded-xl hover:bg-deposit-50 dark:hover:bg-deposit-500/10 transition-all cursor-pointer"
+                className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/50 border border-deposit-500/20 text-deposit-600 dark:text-deposit-400 text-[10px] font-bold rounded-xl hover:bg-deposit-50 dark:hover:bg-deposit-500/10 transition-colors cursor-pointer"
               >
-                2024
+                + 2024
               </button>
             )}
           </div>
         </div>
 
-        <div className="space-y-4 overflow-auto max-h-[600px] pr-1 scrollbar-hide">
-          {taxSettings
-            .slice()
-            .sort((a: TaxYearSettings, b: TaxYearSettings) => b.year - a.year)
-            .map((setting: TaxYearSettings) => (
-              <div
-                key={setting.year}
-                className="apple-card overflow-hidden border border-slate-200 dark:border-slate-800 transition-all hover:border-deposit-500/30 shadow-sm group"
-              >
-                <div
-                  className="h-16 px-4 flex items-center justify-between cursor-pointer bg-slate-50 dark:bg-slate-800/50 hover:bg-deposit-50/70 dark:hover:bg-slate-800 transition-colors"
-                  onClick={() => setEditingYear(setting.year)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setEditingYear(setting.year);
-                    }
-                  }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <ChevronRight
-                      size={18}
-                      className="text-slate-500 group-hover:text-deposit-500 group-hover:translate-x-0.5 transition-all shrink-0"
-                    />
-                    <span className="text-base font-bold text-slate-950 dark:text-white tabular-nums">
-                      {setting.year}
-                    </span>
-                  </div>
+        <div className="flex flex-col gap-3">
+          <PeriodDrumList ref={drumRef} itemCount={sortedTaxSettings.length}>
+            {sortedTaxSettings.map((setting: TaxYearSettings) => {
+              const isCurrentYear = setting.year === currentYear;
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="text-right">
-                      <span className="block text-[8px] uppercase text-slate-500 font-black tracking-widest">
-                        Лимит
-                      </span>
-                      <span className="text-sm tabular-nums font-bold text-deposit-600 dark:text-deposit-400 whitespace-nowrap">
-                        {formatCurrency(setting.limit).replace(/\s?[₽|RUB]$/i, '')} ₽
+              return (
+                <div
+                  key={setting.year}
+                  className={cn(
+                    'snap-start rounded-2xl overflow-hidden border transition-colors shadow-sm group',
+                    isCurrentYear
+                      ? 'border-deposit-500/35 dark:border-deposit-400/35 hover:border-deposit-500/55'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-deposit-500/30'
+                  )}
+                >
+                  <div
+                    className={cn(
+                      'h-16 px-4 flex items-center justify-between cursor-pointer transition-colors',
+                      isCurrentYear
+                        ? 'bg-deposit-50/45 dark:bg-deposit-500/[0.08] hover:bg-deposit-50/80 dark:hover:bg-deposit-500/[0.12]'
+                        : 'bg-slate-50 dark:bg-slate-800/50 hover:bg-deposit-50/70 dark:hover:bg-slate-800'
+                    )}
+                    onClick={() => setEditingYear(setting.year)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setEditingYear(setting.year);
+                      }
+                    }}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ChevronRight
+                        size={18}
+                        className={cn(
+                          'group-hover:text-deposit-500 group-hover:translate-x-0.5 transition-all shrink-0',
+                          isCurrentYear ? 'text-deposit-500/80' : 'text-slate-500'
+                        )}
+                      />
+                      <span className="text-base font-bold text-slate-950 dark:text-white tabular-nums">
+                        {setting.year}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={`Удалить период ${setting.year}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setYearToDelete(setting.year);
-                      }}
-                      className="relative p-1.5 text-slate-500 hover:text-rose-500 hover:bg-rose-500/10 rounded-xl transition-all cursor-pointer opacity-100 lg:opacity-40 lg:group-hover:opacity-100 after:content-[''] after:absolute after:-inset-2"
-                    >
-                      <Trash2 className="w-4 h-4 stroke-[2px]" />
-                    </button>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="text-right">
+                        <span className="block text-[8px] uppercase text-slate-500 font-black tracking-widest">
+                          Лимит
+                        </span>
+                        <span className="text-sm tabular-nums font-bold text-deposit-600 dark:text-deposit-400 whitespace-nowrap">
+                          {formatCurrency(setting.limit).replace(/\s?[₽|RUB]$/i, '')} ₽
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Удалить период ${setting.year}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setYearToDelete(setting.year);
+                        }}
+                        className="relative p-1.5 text-slate-500 hover:text-rose-500 hover:bg-rose-500/10 rounded-xl transition-all cursor-pointer opacity-100 lg:opacity-40 lg:group-hover:opacity-100 after:content-[''] after:absolute after:-inset-2"
+                      >
+                        <Trash2 className="w-4 h-4 stroke-[2px]" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
+          </PeriodDrumList>
 
           <button
             type="button"
             onClick={addYear}
-            className="w-full mt-2 apple-button border border-deposit-500/20 bg-white dark:bg-slate-950/50 hover:bg-deposit-50 dark:hover:bg-deposit-500/5 text-deposit-600 dark:text-deposit-400 flex items-center justify-center gap-2 py-3 transition-all shadow-sm active:scale-[0.99] group cursor-pointer"
+            className="w-full apple-button border border-deposit-500/20 bg-white dark:bg-slate-950/50 hover:bg-deposit-50 dark:hover:bg-deposit-500/5 text-deposit-600 dark:text-deposit-400 flex items-center justify-center gap-2 py-3 transition-all shadow-sm active:scale-[0.99] group cursor-pointer"
           >
             <Plus size={16} className="stroke-[3px] group-hover:scale-110 transition-transform" />
             <span className="text-xs font-bold uppercase tracking-wider">Добавить период</span>
@@ -231,31 +280,31 @@ export function DepositsTaxSettings() {
                   className="w-full max-w-md pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] relative transform-gpu will-change-[transform,opacity]"
                 >
                   {/* Header — Assets reference anatomy */}
-                  <div className="px-6 py-5 sm:px-8 sm:py-6 border-b border-slate-200 dark:border-slate-800 shrink-0">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                  <div className="px-5 py-4 sm:px-7 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-deposit-100 dark:bg-deposit-500/15 flex items-center justify-center text-deposit-600 dark:text-deposit-400 shrink-0">
+                        <ReceiptRussianRuble className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2px]" />
+                      </div>
+                      <div className="flex flex-col justify-center min-w-0">
                         <Dialog.Title
                           as="h3"
-                          className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3"
+                          className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight truncate"
                         >
-                          <div className="w-8 h-8 rounded-lg bg-deposit-100 dark:bg-deposit-500/20 flex items-center justify-center text-deposit-600 dark:text-deposit-400 shrink-0">
-                            <ReceiptRussianRuble className="w-4 h-4 stroke-[2.5px]" />
-                          </div>
-                          <span className="truncate">Налог на вклады · {editingSetting.year}</span>
+                          Налог на вклады · {editingSetting.year}
                         </Dialog.Title>
-                        <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1 truncate">
+                        <p className="text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs font-medium leading-tight mt-0.5 truncate">
                           Необлагаемый лимит и ставка {editingSetting.ndflRate}%
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        aria-label="Закрыть"
-                        onClick={() => setEditingYear(null)}
-                        className="relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer -mt-4 -mr-2 sm:-mr-4 shrink-0 after:content-[''] after:absolute after:-inset-1.5"
-                      >
-                        <X className="w-5 h-5 text-slate-500" />
-                      </button>
                     </div>
+                    <button
+                      type="button"
+                      aria-label="Закрыть"
+                      onClick={() => setEditingYear(null)}
+                      className="w-9 h-9 shrink-0 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer relative after:content-[''] after:absolute after:-inset-1.5"
+                    >
+                      <X className="w-5 h-5 text-slate-500" />
+                    </button>
                   </div>
 
                   {/* Body */}

@@ -24,7 +24,7 @@ export const ChartsSection = ({ yearlyTotals, isPrivate = false, selectedYear }:
         <div className="flex flex-col overflow-y-auto flex-1 custom-scrollbar min-h-0 justify-end">
           {yearlyTotals.brackets.map((b, i) => (
             <div key={i} className="flex items-center justify-between py-4 border-b border-slate-200 dark:border-slate-800 first:pt-0 last:pb-0 last:border-0">
-              <div className="flex flex-col">
+              <div className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-medium text-slate-950 dark:text-white">{b.label}</span>
                   <span className="text-[10px] font-bold px-1.5 py-0.5 bg-slate-50 dark:bg-slate-800/50 rounded-md text-slate-500 dark:text-slate-400">{b.rate}%</span>

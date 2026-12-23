@@ -9,7 +9,7 @@ import {
   calculateDailyIncome,
   isDepositClosed,
 } from "../../lib/depositCalculations";
-import { getBankDetails } from "../../lib/banks";
+import { DEFAULT_BANK_ICON, getBankDetails } from "../../lib/banks";
 
 interface DepositCardProps {
   deposit: Deposit;
@@ -107,20 +107,11 @@ export const DepositCard: React.FC<DepositCardProps> = React.memo(({
       <div className={cn("flex items-center justify-between mb-4 relative z-10", isClosed && "opacity-70 grayscale-[0.3]")}>
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-[10px] bg-transparent border border-slate-200 dark:border-slate-800 flex items-center justify-center p-1 shadow-sm shrink-0">
-            {bankDetails.logoUrl ? (
-              <BankLogo
-                logoUrl={bankDetails.logoUrl}
-                alt={deposit.bank}
-                className="w-full h-full object-contain"
-              />
-            ) : (
-              <span
-                className="font-black text-xs"
-                style={{ color: bankDetails.color }}
-              >
-                {bankDetails.logoText}
-              </span>
-            )}
+            <BankLogo
+              logoUrl={bankDetails.logoUrl || DEFAULT_BANK_ICON}
+              alt={deposit.bank}
+              className="w-full h-full object-contain"
+            />
           </div>
           <div className="min-w-0 flex-1 flex flex-col items-start justify-center gap-0.5">
             <h3 className="font-bold text-sm text-slate-950 dark:text-white truncate max-w-full leading-tight">

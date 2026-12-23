@@ -1,6 +1,6 @@
 import React, { Fragment, useState, useRef, useEffect } from 'react';
 import { Search, X, SlidersHorizontal, Plus, FileText, Image as ImageIcon, FileSpreadsheet, Download, ArrowDownUp, ArrowUp, ArrowDown, Calendar, Check, RotateCcw } from 'lucide-react';
-import { Transition, Popover, Portal } from '@headlessui/react';
+import { Transition, Popover } from '@headlessui/react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
 import { Deposit } from '../../types';
@@ -152,7 +152,7 @@ export const SmartActionBar: React.FC<SmartActionBarProps> = ({
   return (
     <div className="relative z-40 mb-4 w-full">
       <div className={cn(
-        "relative border border-slate-200/50 dark:border-white/[0.05] rounded-3xl shadow-lg p-2 transition-all duration-300",
+        "relative border border-slate-200/50 dark:border-white/[0.05] rounded-3xl shadow-lg p-2 transition-shadow duration-300",
         isScrolled ? "shadow-xl" : ""
       )}>
         {/* Ambient frosted background glass layer (Separated to prevent backdrop-filter clipping bug in Safari/Chrome) */}
@@ -248,13 +248,14 @@ export const SmartActionBar: React.FC<SmartActionBarProps> = ({
         <AnimatePresence initial={false}>
           {isFiltersExpanded && (
             <motion.div
-              initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
-              animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: 'hidden' } }}
-              exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
-              className="relative z-30"
+              className="relative z-30 overflow-hidden"
             >
-              <div className="pt-3 pb-1 px-1 border-t border-slate-200/50 dark:border-white/[0.05] mt-2 flex flex-col gap-3">
+              <div className="pt-2">
+                <div className="pt-2 px-1 border-t border-slate-200/50 dark:border-white/[0.05] flex flex-col gap-2">
                 
                 {/* Desktop layout: ALL IN ONE ROW */}
                 <div className="hidden xl:flex items-center gap-2.5 w-full">
@@ -439,7 +440,7 @@ export const SmartActionBar: React.FC<SmartActionBarProps> = ({
                     <div 
                       ref={desktopBankScrollRef}
                       {...desktopDragHandlers}
-                      className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 relative z-30 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] touch-pan-x pb-0.5 shrink-0 px-0.5 select-none"
+                      className="flex-1 min-w-0 flex flex-nowrap items-center gap-2 relative z-30 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] touch-pan-x shrink-0 px-0.5 select-none"
                     >
                       <button
                         onClick={() => {
@@ -581,9 +582,9 @@ export const SmartActionBar: React.FC<SmartActionBarProps> = ({
                 </div>
 
                 {/* Mobile & Tablet layout: TWO ROWS */}
-                <div className="flex xl:hidden flex-col gap-3 w-full">
+                <div className="flex xl:hidden flex-col gap-2 w-full">
                   {/* Row 1: Year + Switcher + Sort (pushed left) + Export (pushed right) */}
-                  <div className="flex items-center justify-between w-full gap-1 sm:gap-1.5 pb-1">
+                  <div className="flex items-center justify-between w-full gap-1 sm:gap-1.5">
                     <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                       {/* Mobile Year Selector Dropdown */}
                       <div className="shrink-0">
@@ -900,7 +901,7 @@ export const SmartActionBar: React.FC<SmartActionBarProps> = ({
                     <div 
                       ref={bankScrollRef}
                       {...mobileDragHandlers}
-                      className="flex flex-nowrap items-center gap-2 relative z-30 w-full overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] touch-pan-x pb-2 pt-1 shrink-0 select-none"
+                      className="flex flex-nowrap items-center gap-2 relative z-30 w-full overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] touch-pan-x shrink-0 select-none"
                     >
                       <button
                         onClick={() => {
@@ -980,6 +981,7 @@ export const SmartActionBar: React.FC<SmartActionBarProps> = ({
                   )}
                 </div>
                 
+                </div>
               </div>
             </motion.div>
           )}

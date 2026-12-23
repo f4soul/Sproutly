@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
 import { BankTaxBreakdown, Deposit } from '../../types';
 import { formatCurrency } from '../../lib/utils';
-import { getBankDetails } from '../../lib/banks';
+import { DEFAULT_BANK_ICON, getBankDetails } from '../../lib/banks';
 import { calculateIncomeByYears, getDepositWithheldTaxForYear } from '../../lib/depositCalculations';
 import { useModalScrollLock } from '../../lib/useModalScrollLock';
 import { BankLogo } from '../deposits/BankLogo';
@@ -62,21 +62,12 @@ export function BankDetailsModal({
                 {/* Header */}
                 <div className="relative z-20 px-5 py-4 sm:px-7 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden p-1.5 shadow-sm shrink-0"
-                      style={{ backgroundColor: !bankDetails.logoUrl ? `${bankDetails.color}15` : undefined }}
-                    >
-                      {bankDetails.logoUrl ? (
-                        <BankLogo
-                          logoUrl={bankDetails.logoUrl}
-                          alt=""
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <span className="font-black text-[10px]" style={{ color: bankDetails.color }}>
-                          {bankDetails.logoText}
-                        </span>
-                      )}
+                    <div className="w-9 h-9 rounded-xl bg-white/50 dark:bg-transparent border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden p-1.5 shadow-sm shrink-0">
+                      <BankLogo
+                        logoUrl={bankDetails.logoUrl || DEFAULT_BANK_ICON}
+                        alt=""
+                        className="w-full h-full object-contain"
+                      />
                     </div>
                     <div className="min-w-0">
                       <Dialog.Title as="h3" className="text-lg sm:text-xl font-bold tracking-tight leading-tight text-slate-950 dark:text-white truncate">

@@ -2,21 +2,28 @@ import React, { useRef, useState, Fragment } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Dialog } from '@headlessui/react';
 import { CloudSync, Download, Upload, AlertTriangle, FileSpreadsheet, Database, RefreshCw } from 'lucide-react';
-import { useSettings } from '../../../context/SettingsContext';
 import { useDeposits } from '../../../context/DepositsContext';
 import { useAssets } from '../../../context/AssetsContext';
 import { useIncome } from '../../../context/IncomeContext';
 import { showToast } from '../../../lib/toast';
-import { db, syncWithFirebase } from '../../../config/db';
+import {
+  DEMO_SEED_VERSION,
+  DEMO_USER_ID,
+  getActiveDb,
+  getDataMode,
+  getDbForMode,
+  trackModeOperation,
+} from '../../../config/db';
+import { useDataMode } from '../../../context/DataModeContext';
 import { logger } from '../../../lib/logger';
 import { applyThemeToDom } from '../../../lib/theme';
 
 export function DataManagementSettings() {
+  const { isDemo } = useDataMode();
   const { deposits } = useDeposits();
   const { cashAssets, investmentAssets, cryptoAssets } = useAssets();
   const { state, setState } = useIncome();
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const cancelImportRef = useRef<HTMLButtonElement>(null);
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
 
@@ -38,10 +45,12 @@ export function DataManagementSettings() {
 
   const exportData = async () => {
     try {
-      const allDeposits = await db.deposits.toArray();
-      const settings = await db.taxYearSettings.toArray();
-      const appSettingsData = await db.appSettings.toArray();
-      const banks = await db.banks.toArray();
+      const activeMode = getDataMode();
+      const activeDb = getActiveDb();
+      const allDeposits = await activeDb.deposits.toArray();
+      const settings = await activeDb.taxYearSettings.toArray();
+      const appSettingsData = await activeDb.appSettings.toArray();
+      const banks = await activeDb.banks.toArray();
 
       const data = {
         deposits: allDeposits,
@@ -54,8 +63,9 @@ export function DataManagementSettings() {
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
+      const prefix = activeMode === 'demo' ? 'sproutly_demo_backup' : 'finance_backup';
       a.href = url;
-      a.download = `finance_backup_${new Date().toISOString().split('T')[0]}.json`;
+      a.download = `${prefix}_${new Date().toISOString().split('T')[0]}.json`;
       a.click();
       URL.revokeObjectURL(url);
       showToast('Данные экспортированы');
@@ -74,47 +84,102 @@ export function DataManagementSettings() {
 
   const confirmImport = () => {
     if (!pendingImportFile) return;
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    const isSandboxImport = activeMode === 'demo';
     const reader = new FileReader();
     reader.onload = async (event) => {
       try {
         const data = JSON.parse(event.target?.result as string);
         const now = Date.now();
 
-        if (data.deposits) {
-          const mappedDeposits = data.deposits.map((d: any) => ({
-            ...d,
-            startDate: new Date(d.startDate),
-            endDate: d.endDate ? new Date(d.endDate) : undefined,
-            updatedAt: now
-          }));
-          await db.deposits.clear();
-          await db.deposits.bulkPut(mappedDeposits);
+        await trackModeOperation(
+          activeMode,
+          (async () => {
+            if (data.deposits) {
+              const mappedDeposits = data.deposits.map((d: any) => ({
+                ...d,
+                ...(isSandboxImport ? { userId: DEMO_USER_ID } : {}),
+                startDate: new Date(d.startDate),
+                endDate: d.endDate ? new Date(d.endDate) : undefined,
+                updatedAt: now
+              }));
+              await targetDb.deposits.clear();
+              await targetDb.deposits.bulkPut(mappedDeposits);
+            }
+            if (data.settings) {
+              const mappedSettings = data.settings.map((s: any) => ({
+                ...s,
+                ...(isSandboxImport ? { userId: DEMO_USER_ID } : {}),
+                updatedAt: now
+              }));
+              await targetDb.taxYearSettings.clear();
+              await targetDb.taxYearSettings.bulkPut(mappedSettings);
+            }
+            if (data.appSettings) {
+              const mappedApp = data.appSettings.map((s: any) => ({
+                ...s,
+                ...(isSandboxImport
+                  ? { userId: DEMO_USER_ID, demoSeedVersion: DEMO_SEED_VERSION }
+                  : {}),
+                updatedAt: now
+              }));
+              if (isSandboxImport && !mappedApp.some((s: any) => s.id === 'main')) {
+                mappedApp.push({
+                  id: 'main',
+                  theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+                  defaultNdflRate: 13,
+                  defaultLimit2025: 210000,
+                  userId: DEMO_USER_ID,
+                  demoSeedVersion: DEMO_SEED_VERSION,
+                  updatedAt: now,
+                });
+              }
+              await targetDb.appSettings.clear();
+              await targetDb.appSettings.bulkPut(mappedApp);
+              const importedTheme = mappedApp.find((s: any) => s.id === 'main')?.theme || mappedApp[0]?.theme;
+              if (importedTheme === 'light' || importedTheme === 'dark') {
+                applyThemeToDom(importedTheme, { persist: !isSandboxImport });
+              }
+            } else if (isSandboxImport) {
+              const existingMain = await targetDb.appSettings.get('main');
+              await targetDb.appSettings.put({
+                ...(existingMain || {
+                  id: 'main',
+                  theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+                  defaultNdflRate: 13,
+                  defaultLimit2025: 210000,
+                }),
+                id: 'main',
+                userId: DEMO_USER_ID,
+                demoSeedVersion: DEMO_SEED_VERSION,
+                updatedAt: now,
+              });
+            }
+            if (data.banks) {
+              const mappedBanks = data.banks.map((b: any) => ({
+                ...b,
+                ...(isSandboxImport ? { userId: DEMO_USER_ID } : {}),
+                updatedAt: now
+              }));
+              await targetDb.banks.clear();
+              await targetDb.banks.bulkPut(mappedBanks);
+            }
+            if (data.incomeTracker && data.incomeTracker.years && data.incomeTracker.activeYear) {
+              await targetDb.incomeState.put({
+                ...data.incomeTracker,
+                id: 'main',
+                ...(isSandboxImport ? { userId: DEMO_USER_ID } : {}),
+                updatedAt: now,
+              });
+              setState(data.incomeTracker);
+            }
+          })()
+        );
+        showToast(isSandboxImport ? 'Данные импортированы в песочницу' : 'Данные успешно импортированы');
+        if (!isSandboxImport) {
+          setTimeout(() => window.location.reload(), 1500);
         }
-        if (data.settings) {
-          const mappedSettings = data.settings.map((s: any) => ({ ...s, updatedAt: now }));
-          await db.taxYearSettings.clear();
-          await db.taxYearSettings.bulkPut(mappedSettings);
-        }
-        if (data.appSettings) {
-          const mappedApp = data.appSettings.map((s: any) => ({ ...s, updatedAt: now }));
-          await db.appSettings.clear();
-          await db.appSettings.bulkPut(mappedApp);
-          const importedTheme = mappedApp.find((s: any) => s.id === 'main')?.theme || mappedApp[0]?.theme;
-          if (importedTheme === 'light' || importedTheme === 'dark') {
-            applyThemeToDom(importedTheme);
-          }
-        }
-        if (data.banks) {
-          const mappedBanks = data.banks.map((b: any) => ({ ...b, updatedAt: now }));
-          await db.banks.clear();
-          await db.banks.bulkPut(mappedBanks);
-        }
-        if (data.incomeTracker && data.incomeTracker.years && data.incomeTracker.activeYear) {
-          // setState handles setting updatedAt inside
-          setState(data.incomeTracker);
-        }
-        showToast('Данные успешно импортированы');
-        setTimeout(() => window.location.reload(), 1500);
       } catch (err) {
         logger.error('Import error:', err);
         showToast('Ошибка при импорте данных', 'error');
@@ -235,10 +300,20 @@ export function DataManagementSettings() {
                     <AlertTriangle className="w-6 h-6 text-amber-500 stroke-[1.5px]" />
                   </div>
                   <h3 className="text-xl font-bold text-slate-950 dark:text-white mb-2 tracking-tight text-center">
-                    Восстановить данные?
+                    {isDemo ? 'Заменить данные песочницы?' : 'Восстановить данные?'}
                   </h3>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mb-8 leading-relaxed text-center">
-                    Вы собираетесь восстановить данные из резервной копии. <strong className="text-amber-600 dark:text-amber-500">Внимание:</strong> это полностью перезапишет все текущие вклады, активы и настройки.
+                    {isDemo ? (
+                      <>
+                        Текущие данные песочницы будут полностью заменены данными из файла.{' '}
+                        <strong className="text-amber-600 dark:text-amber-500">Ваши реальные данные и облако не затронутся.</strong>
+                      </>
+                    ) : (
+                      <>
+                        Вы собираетесь восстановить данные из резервной копии.{' '}
+                        <strong className="text-amber-600 dark:text-amber-500">Внимание:</strong> это полностью перезапишет все текущие вклады, активы и настройки.
+                      </>
+                    )}
                   </p>
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                     <button

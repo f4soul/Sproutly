@@ -11,10 +11,12 @@ export const ToastContainer = ({
   toasts,
   removeToast,
   isLocked = false,
+  hideUpdatePrompt = false,
 }: {
   toasts: Toast[];
   removeToast: (id: string) => void;
   isLocked?: boolean;
+  hideUpdatePrompt?: boolean;
 }) => {
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' ? window.innerWidth < 640 : false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -49,7 +51,7 @@ export const ToastContainer = ({
       )}
     >
       <AnimatePresence mode="popLayout">
-        {!isLocked && !isModalOpen && needRefresh && <PwaUpdateToast key="pwa-update-toast" isMobile={isMobile} />}
+        {!isLocked && !hideUpdatePrompt && !isModalOpen && needRefresh && <PwaUpdateToast key="pwa-update-toast" isMobile={isMobile} />}
         {visibleToasts.map(toast => {
           const isError = toast.type === 'error';
           const isLoading = toast.type === 'loading';

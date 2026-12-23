@@ -8,7 +8,7 @@ import {
   calculateDailyIncome,
   isDepositClosed,
 } from "../../lib/depositCalculations";
-import { getBankDetails } from "../../lib/banks";
+import { DEFAULT_BANK_ICON, getBankDetails } from "../../lib/banks";
 import { BankLogo } from "./BankLogo";
 import { PrivacyBlur } from "../ui/PrivacyBlur";
 
@@ -97,20 +97,11 @@ export const DepositRow: React.FC<DepositRowProps> = React.memo(({
             )}
           >
             <div className="w-8 h-8 rounded-lg overflow-hidden bg-white/50 dark:bg-transparent border border-slate-200 dark:border-slate-800 flex items-center justify-center p-1 shrink-0 shadow-sm transition-colors duration-150">
-              {bankDetails.logoUrl ? (
-                <BankLogo
-                  logoUrl={bankDetails.logoUrl}
-                  alt=""
-                  className="w-full h-full object-contain"
-                />
-              ) : (
-                <span
-                  className="font-black text-[10px]"
-                  style={{ color: bankDetails.color }}
-                >
-                  {bankDetails.logoText}
-                </span>
-              )}
+              <BankLogo
+                logoUrl={bankDetails.logoUrl || DEFAULT_BANK_ICON}
+                alt=""
+                className="w-full h-full object-contain"
+              />
             </div>
             <div className="min-w-0 flex flex-col justify-center gap-0.5">
               <span className="font-bold text-[13px] whitespace-nowrap truncate text-slate-950 dark:text-white leading-tight">

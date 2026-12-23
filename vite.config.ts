@@ -2,17 +2,14 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
+import { createSvgIconsPlugin } from 'vite-plugin-svg-icons';
+import { VitePWA } from 'vite-plugin-pwa';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-import { createSvgIconsPlugin } from 'vite-plugin-svg-icons';
-
-import { VitePWA } from 'vite-plugin-pwa';
-
-export default defineConfig(({ mode }) => {
-  return {
+export default defineConfig({
     plugins: [
       react(),
       tailwindcss(),
@@ -77,7 +74,6 @@ export default defineConfig(({ mode }) => {
     preview: {
       port: 3000,
       host: '0.0.0.0',
-      allowedHosts: true,
-    },
-  };
+    allowedHosts: true,
+  },
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, Reorder, useDragControls } from 'motion/react';
+import { Reorder, useDragControls } from 'motion/react';
 import { LayoutList, GripVertical, Vault, ChartNoAxesCombined, Bitcoin } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import { useSettings } from '../../../context/SettingsContext';

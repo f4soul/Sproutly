@@ -1,7 +1,5 @@
 import { logger } from '../lib/logger';
-import type { jsPDF as JsPDFType } from "jspdf";
 import { formatCurrency, calculateProgressiveTaxDetailed } from "../lib/taxCalculator";
-import type * as XLSXTypes from "xlsx-js-style";
 import { Deposit, CashAsset, InvestmentAsset, CryptoAsset, YearData, TaxBracket, CalculatedMonth, YearlyTotals } from '../types';
 import { calculateIncomeSchedule } from '../lib/incomeCalculations';
 import { buildIncomeExportRows, IncomeExportOptions, roundMoney } from '../lib/incomeExportUtils';
@@ -956,23 +954,6 @@ export const exportFullBackup = async (data: {
   } catch (error) {
     logger.error('Error exporting full backup:', error);
     showToast('Ошибка при формировании бэкапа', 'error', { id: toastId });
-    return false;
-  }
-};
-
-export const importBackup = async (file: File): Promise<boolean> => {
-  try {
-    const XLSX = await import('xlsx-js-style');
-    const data = await file.arrayBuffer();
-    const workbook = XLSX.read(data, { type: 'array' });
-    
-    // We can add logic here to parse the sheets and restore data
-    // For now, let's just show a success message
-    showToast('Backup imported successfully', 'success');
-    return true;
-  } catch (error) {
-    logger.error('Error importing backup:', error);
-    showToast('Failed to import backup', 'error');
     return false;
   }
 };

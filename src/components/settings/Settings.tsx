@@ -10,22 +10,24 @@ import { TaxBracketsSettings } from './sections/TaxBracketsSettings';
 import { DepositsTaxSettings } from './sections/DepositsTaxSettings';
 import { AdminReleaseSettings } from './sections/AdminReleaseSettings';
 import { useSettings } from '../../context/SettingsContext';
-import { useAssets } from '../../context/AssetsContext';
-import { useDeposits } from '../../context/DepositsContext';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../../config/db';
+import { getActiveDb } from '../../config/db';
+import { useDataMode } from '../../context/DataModeContext';
 
 export function Settings() {
+  const { mode, epoch } = useDataMode();
   const { appSettings: _appSettings } = useSettings();
-  const { cashAssets, investmentAssets, cryptoAssets } = useAssets();
-  const { deposits } = useDeposits();
 
   const archivedDeposits = useLiveQuery(async () => {
-    const items = await db.deposits.where('isArchived').equals(1).toArray();
+    const items = await getActiveDb().deposits.where('isArchived').equals(1).toArray();
     return items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  });
+  }, [mode, epoch]);
 
   const prevArchivedRef = useRef<any[] | undefined>(undefined);
+  useEffect(() => {
+    prevArchivedRef.current = undefined;
+  }, [mode, epoch]);
+
   useEffect(() => {
     if (archivedDeposits && archivedDeposits.length > 0) {
       prevArchivedRef.current = archivedDeposits;
@@ -52,10 +54,10 @@ export function Settings() {
 
       {/* Security + Notifications Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch mb-6 lg:mb-8">
-        <div className="w-full">
+        <div className="w-full h-full">
           <SecuritySettings appSettings={_appSettings} />
         </div>
-        <div className="w-full">
+        <div className="w-full h-full">
           <NotificationsSettings />
         </div>
       </div>

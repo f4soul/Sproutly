@@ -1,6 +1,7 @@
 import React, { createContext, useContext, ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../config/db';
+import { getActiveDb } from '../config/db';
+import { useDataMode } from './DataModeContext';
 
 interface SettingsContextType {
   appSettings: any;
@@ -11,9 +12,10 @@ interface SettingsContextType {
 const SettingsContext = createContext<SettingsContextType | null>(null);
 
 export const SettingsProvider = ({ children }: { children: ReactNode }) => {
-  const appSettings = useLiveQuery(() => db.appSettings.get('main'));
-  const taxSettings = useLiveQuery(() => db.taxYearSettings.toArray());
-  const isSettingsLoading = appSettings === undefined || taxSettings === undefined;
+  const { mode, epoch, isSwitching } = useDataMode();
+  const appSettings = useLiveQuery(() => getActiveDb().appSettings.get('main'), [mode, epoch]);
+  const taxSettings = useLiveQuery(() => getActiveDb().taxYearSettings.toArray(), [mode, epoch]);
+  const isSettingsLoading = isSwitching || appSettings === undefined || taxSettings === undefined;
   
   return (
     <SettingsContext.Provider value={{ appSettings, taxSettings: taxSettings || [], isSettingsLoading }}>

@@ -10,6 +10,7 @@ import { sanitizeDecimalInput } from '../../../lib/numberInput';
 import { showToast } from '../../../lib/toast';
 import { useModalScrollLock } from '../../../lib/useModalScrollLock';
 import { TaxBracket } from '../../../types';
+import { PeriodDrumList, PeriodDrumListHandle } from './PeriodDrumList';
 
 const isOpenEndedLimit = (limit: number | null | undefined): boolean =>
   limit === null || limit === undefined || limit === Infinity || !Number.isFinite(limit);
@@ -34,6 +35,7 @@ export function TaxBracketsSettings() {
   const cancelYearDeleteRef = useRef<HTMLButtonElement>(null);
   const cancelBracketDeleteRef = useRef<HTMLButtonElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
+  const drumRef = useRef<PeriodDrumListHandle>(null);
   useModalScrollLock(
     editingYear !== null || bracketYearToDelete !== null || bracketToDelete !== null,
     modalBodyRef
@@ -136,6 +138,7 @@ export function TaxBracketsSettings() {
       };
     });
     setEditingYear(nextYear);
+    requestAnimationFrame(() => drumRef.current?.scrollToTop());
     showToast(`Период ${nextYear} добавлен в шкалу НДФЛ`);
   };
 
@@ -172,10 +175,13 @@ export function TaxBracketsSettings() {
   const editingBrackets =
     editingYear !== null ? state.taxBrackets[editingYear] || getOfficialTaxBrackets(editingYear) : [];
 
+  const currentYear = new Date().getFullYear();
+  const sortedBracketYears = [...availableBracketYears].sort((a, b) => b - a);
+
   return (
     <>
-      <section className="apple-card p-4 sm:p-5 xl:p-6 space-y-6 flex flex-col">
-        <div className="flex items-center justify-between mb-4 h-12">
+      <section className="apple-card p-4 sm:p-5 xl:p-6 flex flex-col gap-5">
+        <div className="flex items-center justify-between gap-3 h-12">
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-primary-500/10 flex items-center justify-center shrink-0">
               <Settings2Icon className="w-6 h-6 text-primary-500 stroke-[1.5px]" />
@@ -191,19 +197,29 @@ export function TaxBracketsSettings() {
           </div>
         </div>
 
-        <div className="space-y-4 overflow-auto max-h-[600px] pr-1 scrollbar-hide">
-          {[...availableBracketYears]
-            .sort((a, b) => b - a)
-            .map((year) => {
+        <div className="flex flex-col gap-3">
+          <PeriodDrumList ref={drumRef} itemCount={sortedBracketYears.length}>
+            {sortedBracketYears.map((year) => {
               const yearBrackets = state.taxBrackets[year] || getOfficialTaxBrackets(year);
+              const isCurrentYear = year === currentYear;
 
               return (
                 <div
                   key={year}
-                  className="apple-card overflow-hidden border border-slate-200 dark:border-slate-800 hover:border-primary-500/30 transition-all shadow-sm group"
+                  className={cn(
+                    'snap-start rounded-2xl overflow-hidden border transition-colors shadow-sm group',
+                    isCurrentYear
+                      ? 'border-primary-500/35 dark:border-primary-400/35 hover:border-primary-500/55'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-primary-500/30'
+                  )}
                 >
                   <div
-                    className="h-16 px-4 flex items-center justify-between cursor-pointer bg-slate-50 dark:bg-slate-800/50 hover:bg-primary-50/70 dark:hover:bg-slate-800 transition-colors"
+                    className={cn(
+                      'h-16 px-4 flex items-center justify-between cursor-pointer transition-colors',
+                      isCurrentYear
+                        ? 'bg-primary-50/45 dark:bg-primary-500/[0.08] hover:bg-primary-50/80 dark:hover:bg-primary-500/[0.12]'
+                        : 'bg-slate-50 dark:bg-slate-800/50 hover:bg-primary-50/70 dark:hover:bg-slate-800'
+                    )}
                     onClick={() => setEditingYear(year)}
                     role="button"
                     tabIndex={0}
@@ -217,7 +233,10 @@ export function TaxBracketsSettings() {
                     <div className="flex items-center gap-3 min-w-0">
                       <ChevronRight
                         size={18}
-                        className="text-slate-500 group-hover:text-primary-500 group-hover:translate-x-0.5 transition-all shrink-0"
+                        className={cn(
+                          'group-hover:text-primary-500 group-hover:translate-x-0.5 transition-all shrink-0',
+                          isCurrentYear ? 'text-primary-500/80' : 'text-slate-500'
+                        )}
                       />
                       <span className="text-base font-bold text-slate-950 dark:text-white tabular-nums">
                         {year}
@@ -251,11 +270,12 @@ export function TaxBracketsSettings() {
                 </div>
               );
             })}
+          </PeriodDrumList>
 
           <button
             type="button"
             onClick={addBracketYear}
-            className="w-full mt-2 apple-button border border-primary-500/20 bg-white dark:bg-slate-950/50 hover:bg-primary-50 dark:hover:bg-primary-500/5 text-primary-600 dark:text-primary-400 flex items-center justify-center gap-2 py-3 transition-all shadow-sm active:scale-[0.99] group cursor-pointer"
+            className="w-full apple-button border border-primary-500/20 bg-white dark:bg-slate-950/50 hover:bg-primary-50 dark:hover:bg-primary-500/5 text-primary-600 dark:text-primary-400 flex items-center justify-center gap-2 py-3 transition-all shadow-sm active:scale-[0.99] group cursor-pointer"
           >
             <Plus size={16} className="stroke-[3px] group-hover:scale-110 transition-transform" />
             <span className="text-xs font-bold uppercase tracking-wider">Добавить период</span>
@@ -304,33 +324,33 @@ export function TaxBracketsSettings() {
                   className="w-full max-w-2xl pointer-events-auto bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] relative transform-gpu will-change-[transform,opacity]"
                 >
                   {/* Header — Assets reference anatomy */}
-                  <div className="px-6 py-5 sm:px-8 sm:py-6 border-b border-slate-200 dark:border-slate-800 shrink-0">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                  <div className="px-5 py-4 sm:px-7 sm:py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-primary-100 dark:bg-primary-500/15 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0">
+                        <Settings2Icon className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2px]" />
+                      </div>
+                      <div className="flex flex-col justify-center min-w-0">
                         <Dialog.Title
                           as="h3"
-                          className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3"
+                          className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight truncate"
                         >
-                          <div className="w-8 h-8 rounded-lg bg-primary-100 dark:bg-primary-500/20 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0">
-                            <Settings2Icon className="w-4 h-4 stroke-[2.5px]" />
-                          </div>
-                          <span className="truncate">Шкала НДФЛ · {editingYear}</span>
+                          Шкала НДФЛ · {editingYear}
                         </Dialog.Title>
-                        <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1 truncate">
+                        <p className="text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs font-medium leading-tight mt-0.5 truncate">
                           {editingBrackets.length}{' '}
                           {getPlural(editingBrackets.length, 'ступень', 'ступени', 'ступеней')} ·{' '}
                           {getRateRangeLabel(editingBrackets)}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        aria-label="Закрыть"
-                        onClick={() => setEditingYear(null)}
-                        className="relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer -mt-4 -mr-2 sm:-mr-4 shrink-0 after:content-[''] after:absolute after:-inset-1.5"
-                      >
-                        <X className="w-5 h-5 text-slate-500" />
-                      </button>
                     </div>
+                    <button
+                      type="button"
+                      aria-label="Закрыть"
+                      onClick={() => setEditingYear(null)}
+                      className="w-9 h-9 shrink-0 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer relative after:content-[''] after:absolute after:-inset-1.5"
+                    >
+                      <X className="w-5 h-5 text-slate-500" />
+                    </button>
                   </div>
 
                   {/* Body (scrollable, hidden scrollbar to prevent horizontal shift) */}

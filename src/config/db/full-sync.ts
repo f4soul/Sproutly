@@ -1,8 +1,9 @@
 import { logger } from '../../lib/logger';
-import { db, initDB } from './schema';
+import { liveDb, getDbForMode } from './schema';
+import { getDataMode, isDemoMode, trackModeOperation } from './mode';
 import { auth, db as firestore } from '../firebase';
-import { collection, doc, setDoc, getDocs, query, where, getDoc, deleteField, onSnapshot, deleteDoc, writeBatch } from 'firebase/firestore';
-import { Deposit, CashAsset, InvestmentAsset, CryptoAsset, TaxYearSettings, Bank, AppSettings } from '../../types';
+import { collection, doc, setDoc, getDocs, query, where, getDoc, deleteField, onSnapshot, deleteDoc } from 'firebase/firestore';
+import { CashAsset, InvestmentAsset, CryptoAsset, AppSettings } from '../../types';
 import { handleFirestoreError, OperationType, stripUndefined, parseLocalId } from './transformers';
 
 const TOMBSTONE_COLLECTIONS = ['cryptoAssets', 'cashAssets', 'investmentAssets', 'deposits', 'banks', 'taxYearSettings'] as const;
@@ -10,7 +11,8 @@ const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 дней
 const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000; // не чаще раза в сутки
 
 async function cleanupDeletedTombstones(userId: string) {
-  const settings = await db.appSettings.get('main');
+  if (isDemoMode()) return;
+  const settings = await liveDb.appSettings.get('main');
   const lastCleanup = settings?.lastTombstoneCleanup || 0;
   if (Date.now() - lastCleanup < CLEANUP_INTERVAL_MS) return;
 
@@ -35,8 +37,8 @@ async function cleanupDeletedTombstones(userId: string) {
     }
   }
 
-  if (settings) {
-    await db.appSettings.update('main', { lastTombstoneCleanup: Date.now() });
+  if (settings && !isDemoMode()) {
+    await liveDb.appSettings.update('main', { lastTombstoneCleanup: Date.now() });
   }
 }
 
@@ -55,18 +57,44 @@ export function buildFirestoreDocId(userId: string | null | undefined, id: strin
   return String(id);
 }
 
+export async function enqueueDeletionIfLive(
+  collectionName: 'deposits' | 'banks' | 'taxYearSettings' | 'cashAssets' | 'investmentAssets' | 'cryptoAssets',
+  id: string | number
+): Promise<void> {
+  if (isDemoMode()) return;
+  const user = auth.currentUser;
+  if (!user) return;
+  const firestoreDocId = buildFirestoreDocId(user.uid, id);
+  await trackModeOperation(
+    'live',
+    liveDb.deletedQueue.add({
+      collection: collectionName,
+      docId: firestoreDocId,
+      timestamp: Date.now(),
+    })
+  );
+}
+
 export async function deleteSyncedAsset(
   collectionName: 'cashAssets' | 'investmentAssets' | 'cryptoAssets',
   id: string | number
 ): Promise<void> {
-  await db[collectionName].delete(id);
+  const activeMode = getDataMode();
+  const targetDb = getDbForMode(activeMode);
+  await trackModeOperation(activeMode, targetDb[collectionName].delete(id));
+  if (activeMode === 'demo') {
+    return;
+  }
   const user = auth.currentUser;
   const firestoreDocId = buildFirestoreDocId(user?.uid, id);
-  await db.deletedQueue.add({
-    collection: collectionName,
-    docId: firestoreDocId,
-    timestamp: Date.now(),
-  });
+  await trackModeOperation(
+    'live',
+    liveDb.deletedQueue.add({
+      collection: collectionName,
+      docId: firestoreDocId,
+      timestamp: Date.now(),
+    })
+  );
   emitSyncEvent('syncing');
   syncWithFirebase().catch(logger.error);
 }
@@ -93,10 +121,12 @@ function subscribeToCollection<T>(
 ) {
   const q = query(collection(firestore, collectionName), where('userId', '==', userId));
   const unsub = onSnapshot(q, (snapshot) => {
-(async () => {
+    (async () => {
+      if (isDemoMode()) return;
       try {
-        const pendingDeletes = await db.deletedQueue.toArray();
-        await db.transaction('rw', table, async () => {
+        const pendingDeletes = await liveDb.deletedQueue.toArray();
+        if (isDemoMode()) return;
+        await liveDb.transaction('rw', table, async () => {
           for (const change of snapshot.docChanges()) {
           const docId = change.doc.id;
           const remoteData = change.doc.data() as any;
@@ -140,6 +170,7 @@ function subscribeToDoc<T>(
 ) {
   const unsub = onSnapshot(doc(firestore, collectionName, docId), (snapshot) => {
     (async () => {
+      if (isDemoMode()) return;
       try {
         if (snapshot.exists()) {
           const remoteData = snapshot.data();
@@ -162,6 +193,7 @@ function subscribeToDoc<T>(
 
 export function startRealTimeSync(user: { uid: string }) {
   stopRealTimeSync();
+  if (isDemoMode()) return;
 
   const parseDate = (val: any) => {
     if (val && typeof val.toDate === 'function') return val.toDate();
@@ -169,37 +201,45 @@ export function startRealTimeSync(user: { uid: string }) {
     return val;
   };
 
-  subscribeToCollection('deposits', user.uid, db.deposits, (remoteData: any, localId: string | number) => ({
+  subscribeToCollection('deposits', user.uid, liveDb.deposits, (remoteData: any, localId: string | number) => ({
     ...remoteData,
     id: localId,
     startDate: parseDate(remoteData.startDate),
     endDate: parseDate(remoteData.endDate)
   }));
 
-  subscribeToCollection('banks', user.uid, db.banks);
-  subscribeToCollection('cashAssets', user.uid, db.cashAssets);
+  subscribeToCollection('banks', user.uid, liveDb.banks);
+  subscribeToCollection('cashAssets', user.uid, liveDb.cashAssets);
   
-  subscribeToCollection('investmentAssets', user.uid, db.investmentAssets, (remoteData: any, localId: string | number) => ({
+  subscribeToCollection('investmentAssets', user.uid, liveDb.investmentAssets, (remoteData: any, localId: string | number) => ({
     ...remoteData,
     id: localId,
     startDate: parseDate(remoteData.startDate)
   }));
   
-  subscribeToCollection('cryptoAssets', user.uid, db.cryptoAssets);
+  subscribeToCollection('cryptoAssets', user.uid, liveDb.cryptoAssets);
   
-  subscribeToCollection('taxYearSettings', user.uid, db.taxYearSettings, (remoteData) => ({
+  subscribeToCollection('taxYearSettings', user.uid, liveDb.taxYearSettings, (remoteData) => ({
     ...remoteData
-  })); // no 'id: localId' needed for taxYearSettings as it uses 'year' as PK usually. Wait, the custom mapper handles the return object.
-  // Actually, taxYearSettings PK is `year`. So if we put `...remoteData` it should be fine.
+  }));
   
-  subscribeToDoc('userSettings', user.uid, user.uid, db.appSettings);
-  subscribeToDoc('income', user.uid, user.uid, db.incomeState);
+  subscribeToDoc('userSettings', user.uid, user.uid, liveDb.appSettings);
+  subscribeToDoc('income', user.uid, user.uid, liveDb.incomeState);
 }
 
 let pendingSync = false;
 let syncPromise: Promise<void> | null = null;
 
+export async function waitForActiveSync(timeoutMs = 4000): Promise<void> {
+  if (!syncPromise) return;
+  await Promise.race([
+    syncPromise.catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
 export async function syncWithFirebase() {
+  if (isDemoMode()) return;
   const user = auth.currentUser;
   if (!user) return;
 
@@ -215,19 +255,19 @@ export async function syncWithFirebase() {
       let hasErrors = false;
 
       // 0. Process deleted queue first
-      const pendingDeletes = await db.deletedQueue.toArray();
+      const pendingDeletes = await liveDb.deletedQueue.toArray();
       for (const delRecord of pendingDeletes) {
+        if (isDemoMode()) return;
         try {
           await setDoc(doc(firestore, delRecord.collection, delRecord.docId), { 
             userId: user.uid,
             isDeleted: true, 
             updatedAt: delRecord.timestamp 
           }, { merge: true });
-          if (delRecord.id) await db.deletedQueue.delete(delRecord.id);
+          if (delRecord.id) await liveDb.deletedQueue.delete(delRecord.id);
         } catch (error: any) {
           if (error && error.code === 'permission-denied') {
-            // Tombstone creation failed because document never existed remotely. Drop it.
-            if (delRecord.id) await db.deletedQueue.delete(delRecord.id);
+            if (delRecord.id) await liveDb.deletedQueue.delete(delRecord.id);
           } else {
             const errRes = handleFirestoreError(error, OperationType.DELETE, delRecord.collection);
             if (!errRes?.isOfflineError) hasErrors = true;
@@ -238,11 +278,13 @@ export async function syncWithFirebase() {
       const syncCollection = async (
         collectionName: string, table: any, pathName: string, customMapper?: (data: any, localId: string | number) => any
       ) => {
+        if (isDemoMode()) return;
         try {
           const q = query(collection(firestore, pathName), where('userId', '==', user.uid));
           const snapshot = await getDocs(q);
+          if (isDemoMode()) return;
           
-          await db.transaction('rw', table, async () => {
+          await liveDb.transaction('rw', table, async () => {
             for (const docSnap of snapshot.docs) {
               const isPendingDelete = pendingDeletes.some(d => d.collection === collectionName && d.docId === docSnap.id);
               if (isPendingDelete) continue;
@@ -281,10 +323,11 @@ export async function syncWithFirebase() {
         T extends { id?: string | number; userId?: string; updatedAt?: number }
       >(
         collectionName: 'cashAssets' | 'investmentAssets' | 'cryptoAssets',
-        table: typeof db.cashAssets | typeof db.investmentAssets | typeof db.cryptoAssets,
+        table: typeof liveDb.cashAssets | typeof liveDb.investmentAssets | typeof liveDb.cryptoAssets,
         buildPayload: (data: Omit<T, 'id'>, updatedAt: number) => Record<string, unknown>,
         customMapper?: (data: any, localId: string | number) => any
       ) => {
+        if (isDemoMode()) return;
         const localItems = (await (table as any).toArray()) as T[];
         if (localItems.length > 0) {
           const remoteMap = new Map<string, any>();
@@ -327,7 +370,7 @@ export async function syncWithFirebase() {
         // Cash Assets
         pushAndSyncAssetCollection<CashAsset>(
           'cashAssets',
-          db.cashAssets,
+          liveDb.cashAssets,
           (data, updatedAt) => ({
             ...data,
             exchangeRateOnOpen: data.exchangeRateOnOpen ?? deleteField(),
@@ -342,7 +385,7 @@ export async function syncWithFirebase() {
         // Investment Assets
         pushAndSyncAssetCollection<InvestmentAsset>(
           'investmentAssets',
-          db.investmentAssets,
+          liveDb.investmentAssets,
           (data, updatedAt) => ({
             ...data,
             iisType: data.iisType ?? deleteField(),
@@ -363,7 +406,7 @@ export async function syncWithFirebase() {
         // Crypto Assets
         pushAndSyncAssetCollection<CryptoAsset>(
           'cryptoAssets',
-          db.cryptoAssets,
+          liveDb.cryptoAssets,
           (data, updatedAt) => ({
             ...data,
             purchaseRate: data.purchaseRate ?? deleteField(),
@@ -376,7 +419,8 @@ export async function syncWithFirebase() {
 
         // Deposits
         (async () => {
-          const localDeposits = await db.deposits.toArray();
+          if (isDemoMode()) return;
+          const localDeposits = await liveDb.deposits.toArray();
           if (localDeposits.length > 0) {
             const remoteDepMap = new Map();
             try { const snap = await getDocs(query(collection(firestore, 'deposits'), where('userId', '==', user.uid))); snap.forEach((d) => remoteDepMap.set(d.id, d.data())); } catch {}
@@ -385,7 +429,7 @@ export async function syncWithFirebase() {
               if (deposit.userId !== user.uid) {
                 deposit.userId = user.uid;
                 deposit.updatedAt = Date.now();
-                await db.deposits.put(deposit);
+                await liveDb.deposits.put(deposit);
               }
               const { id, ...data } = deposit;
               const path = 'deposits';
@@ -419,14 +463,15 @@ export async function syncWithFirebase() {
               }
             }
           }
-          await syncCollection('deposits', db.deposits, 'deposits', (remoteData, localId) => ({
+          await syncCollection('deposits', liveDb.deposits, 'deposits', (remoteData, localId) => ({
             ...remoteData, id: localId, startDate: parseDate(remoteData.startDate), endDate: parseDate(remoteData.endDate)
           }));
         })(),
 
         // Banks
         (async () => {
-          const localBanks = await db.banks.toArray();
+          if (isDemoMode()) return;
+          const localBanks = await liveDb.banks.toArray();
           if (localBanks.length > 0) {
             const remoteBankMap = new Map();
             try { const snap = await getDocs(query(collection(firestore, 'banks'), where('userId', '==', user.uid))); snap.forEach((d) => remoteBankMap.set(d.id, d.data())); } catch {}
@@ -436,7 +481,7 @@ export async function syncWithFirebase() {
                 if (bank.userId !== user.uid) {
                   bank.userId = user.uid;
                   bank.updatedAt = Date.now();
-                  await db.banks.put(bank);
+                  await liveDb.banks.put(bank);
                 }
                 const { id, ...data } = bank;
                 const path = 'banks';
@@ -457,12 +502,13 @@ export async function syncWithFirebase() {
               }
             }
           }
-          await syncCollection('banks', db.banks, 'banks');
+          await syncCollection('banks', liveDb.banks, 'banks');
         })(),
 
         // Tax Year Settings
         (async () => {
-          const localTax = await db.taxYearSettings.toArray();
+          if (isDemoMode()) return;
+          const localTax = await liveDb.taxYearSettings.toArray();
           if (localTax.length > 0) {
             const remoteTaxMap = new Map();
             try { const snap = await getDocs(query(collection(firestore, 'taxYearSettings'), where('userId', '==', user.uid))); snap.forEach((d) => remoteTaxMap.set(d.id, d.data())); } catch {}
@@ -470,7 +516,7 @@ export async function syncWithFirebase() {
               if (tax.userId !== user.uid) {
                 tax.userId = user.uid;
                 tax.updatedAt = Date.now();
-                await db.taxYearSettings.put(tax);
+                await liveDb.taxYearSettings.put(tax);
               }
               const { ...data } = tax;
               const path = 'taxYearSettings';
@@ -489,15 +535,17 @@ export async function syncWithFirebase() {
               }
             }
           }
-          await syncCollection('taxYearSettings', db.taxYearSettings, 'taxYearSettings', (remoteData, localId) => ({ ...remoteData }));
+          await syncCollection('taxYearSettings', liveDb.taxYearSettings, 'taxYearSettings', (remoteData) => ({ ...remoteData }));
         })(),
 
         // Settings
         (async () => {
+          if (isDemoMode()) return;
           const settingsPath = 'userSettings';
           try {
             const settingsSnap = await getDoc(doc(firestore, settingsPath, user.uid));
-            const localSettings = await db.appSettings.get('main');
+            if (isDemoMode()) return;
+            const localSettings = await liveDb.appSettings.get('main');
             const remoteSettings = settingsSnap.exists() ? settingsSnap.data() as AppSettings : null;
             
             const localUpdated = localSettings?.updatedAt || 0;
@@ -505,13 +553,13 @@ export async function syncWithFirebase() {
             const isLocalSettingsFromGuest = !localSettings || !localSettings.userId || localSettings.userId === 'guest' || localSettings.userId !== user.uid;
 
             if (remoteSettings && (isLocalSettingsFromGuest || localUpdated === 0 || remoteUpdated > localUpdated)) {
-              await db.appSettings.put({ ...remoteSettings, id: 'main', userId: user.uid });
+              await liveDb.appSettings.put({ ...remoteSettings, id: 'main', userId: user.uid });
             } else if (localSettings && (!remoteSettings || localUpdated > remoteUpdated)) {
               await setDoc(doc(firestore, settingsPath, user.uid), stripUndefined({
                 ...localSettings, userId: user.uid, updatedAt: localUpdated === 0 ? Date.now() : localUpdated
               }));
               if (isLocalSettingsFromGuest) {
-                await db.appSettings.put({ ...localSettings, id: 'main', userId: user.uid });
+                await liveDb.appSettings.put({ ...localSettings, id: 'main', userId: user.uid });
               }
             }
           } catch (error) {
@@ -522,10 +570,12 @@ export async function syncWithFirebase() {
 
         // Income State
         (async () => {
+          if (isDemoMode()) return;
           const incomePath = 'income';
           try {
             const incomeSnap = await getDoc(doc(firestore, incomePath, user.uid));
-            const localIncomeState = await db.incomeState.get('main');
+            if (isDemoMode()) return;
+            const localIncomeState = await liveDb.incomeState.get('main');
             let remoteIncome = incomeSnap.exists() ? incomeSnap.data() : null;
 
             const staleFields = ['appSettings', 'assetTabOrder', 'hiddenAssetTabs', 'privacyLock'];
@@ -542,13 +592,13 @@ export async function syncWithFirebase() {
             const isLocalIncomeFromGuest = !localIncomeState || !localIncomeState.userId || localIncomeState.userId === 'guest' || localIncomeState.userId !== user.uid;
 
             if (remoteIncome && (isLocalIncomeFromGuest || localUpdated === 0 || remoteUpdated > localUpdated)) {
-              await db.incomeState.put({ ...remoteIncome, id: 'main', userId: user.uid });
+              await liveDb.incomeState.put({ ...remoteIncome, id: 'main', userId: user.uid });
             } else if (localIncomeState && (!remoteIncome || localUpdated > remoteUpdated)) {
               await setDoc(doc(firestore, incomePath, user.uid), stripUndefined({
                 ...localIncomeState, userId: user.uid, updatedAt: localUpdated === 0 ? Date.now() : localUpdated
               }));
               if (isLocalIncomeFromGuest) {
-                await db.incomeState.put({ ...localIncomeState, id: 'main', userId: user.uid });
+                await liveDb.incomeState.put({ ...localIncomeState, id: 'main', userId: user.uid });
               }
             }
           } catch (error) {
@@ -586,7 +636,7 @@ export async function syncWithFirebase() {
     syncPromise = null;
     if (pendingSync) {
       pendingSync = false;
-      if (success) {
+      if (success && !isDemoMode()) {
         syncWithFirebase();
       }
     }

@@ -1,7 +1,8 @@
 import React, { createContext, useContext, ReactNode, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../config/db';
+import { getActiveDb } from '../config/db';
 import { CashAsset, InvestmentAsset, CryptoAsset } from '../types';
+import { useDataMode } from './DataModeContext';
 
 interface AssetsContextType {
   cashAssets: CashAsset[];
@@ -15,14 +16,15 @@ const AssetsContext = createContext<AssetsContextType | null>(null);
 const EMPTY_ARRAY: never[] = [];
 
 export const AssetsProvider = ({ children }: { children: ReactNode }) => {
-  const cashData = useLiveQuery(() => db.cashAssets.toArray());
-  const investData = useLiveQuery(() => db.investmentAssets.toArray());
-  const cryptoData = useLiveQuery(() => db.cryptoAssets.toArray());
+  const { mode, epoch, isSwitching } = useDataMode();
+  const cashData = useLiveQuery(() => getActiveDb().cashAssets.toArray(), [mode, epoch]);
+  const investData = useLiveQuery(() => getActiveDb().investmentAssets.toArray(), [mode, epoch]);
+  const cryptoData = useLiveQuery(() => getActiveDb().cryptoAssets.toArray(), [mode, epoch]);
 
   const cashAssets = useMemo(() => cashData ?? EMPTY_ARRAY, [cashData]);
   const investmentAssets = useMemo(() => investData ?? EMPTY_ARRAY, [investData]);
   const cryptoAssets = useMemo(() => cryptoData ?? EMPTY_ARRAY, [cryptoData]);
-  const isAssetsLoading = cashData === undefined || investData === undefined || cryptoData === undefined;
+  const isAssetsLoading = isSwitching || cashData === undefined || investData === undefined || cryptoData === undefined;
 
   return (
     <AssetsContext.Provider value={{ cashAssets, investmentAssets, cryptoAssets, isAssetsLoading }}>

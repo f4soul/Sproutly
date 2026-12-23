@@ -1,19 +1,19 @@
 import { logger } from '../../lib/logger';
 import React, { useState, useEffect, useRef, Fragment } from 'react';
-import { LayoutDashboard, ListOrdered, Settings as SettingsIcon, Moon, Sun, User, LogOut, Wrench, Landmark, HandCoins, CalendarDays, Menu as MenuIcon, CheckCircle2, AlertTriangle, X, Sparkles, Map } from 'lucide-react';
+import { LayoutDashboard, Settings as SettingsIcon, Moon, Sun, User, LogOut, Landmark, HandCoins, CalendarDays, CheckCircle2, AlertTriangle, Sparkles, Map, FlaskConical, RotateCcw } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { auth, signInWithGoogle, logout } from '../../config/firebase';
 import { useAuthState } from 'react-firebase-hooks/auth';
-import { db, syncWithFirebase } from '../../config/db';
+import { DEMO_USER_ID, getDataMode, getDbForMode, isDemoMode, liveDb, syncWithFirebase, trackModeOperation } from '../../config/db';
 import { showToast } from '../../lib/toast';
 import { motion, AnimatePresence, useScroll, useMotionValueEvent, LayoutGroup } from 'motion/react';
 import { Menu, Transition, Dialog } from '@headlessui/react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useSettings } from '../../context/SettingsContext';
+import { useDataMode } from '../../context/DataModeContext';
 import { SproutlyLogo } from '../ui/SproutlyLogo';
 import { ReleaseNotesDialog } from '../ui/ReleaseNotesDialog';
+import { EnterDemoConfirmModal, ResetDemoConfirmModal } from '../ui/DemoModeModals';
 import { applyThemeToDom } from '../../lib/theme';
-import { isAdminEmail } from '../../lib/security';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -120,11 +120,13 @@ function SyncStatusCircle({
 
 export function Layout({ children, activeTab, onTabChange, theme, isLocked = false }: LayoutProps) {
   const [user] = useAuthState(auth);
+  const { isDemo, isSwitching, enterDemo, resetDemo, exitDemo } = useDataMode();
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showEnterDemoConfirm, setShowEnterDemoConfirm] = useState(false);
+  const [showResetDemoConfirm, setShowResetDemoConfirm] = useState(false);
   const cancelLogoutRef = useRef<HTMLButtonElement>(null);
   const { appSettings } = useSettings();
-  const isAdmin = isAdminEmail(user?.email);
   const [isMobileHeaderHidden, setIsMobileHeaderHidden] = useState(false);
   const { scrollY } = useScroll();
 
@@ -194,6 +196,7 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
 
   const handleRetrySync = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isDemoMode()) return;
     if (syncStatus === 'error') {
       showToast('Запуск принудительной синхронизации...', 'info');
       setSyncStatus('syncing');
@@ -205,12 +208,60 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
 
   const toggleTheme = (e?: React.MouseEvent) => {
     if (e) e.preventDefault();
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
     const nextTheme: 'light' | 'dark' = theme === 'light' ? 'dark' : 'light';
     // Synchronously apply theme to DOM immediately before async DB or React operations
-    applyThemeToDom(nextTheme);
-    db.appSettings.update('main', { theme: nextTheme, updatedAt: Date.now() }).catch(err => {
+    applyThemeToDom(nextTheme, { persist: activeMode === 'live' });
+    trackModeOperation(
+      activeMode,
+      targetDb.appSettings.update('main', { theme: nextTheme, themeSource: 'manual', updatedAt: Date.now() })
+    ).catch(err => {
       logger.error('Failed to update theme setting:', err);
     });
+  };
+
+  const handleToggleTourHints = async (nextVal: boolean) => {
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    try {
+      const settings = await targetDb.appSettings.get('main');
+      if (settings) {
+        await trackModeOperation(
+          activeMode,
+          targetDb.appSettings.put({
+            ...settings,
+            tourCompleted: !nextVal,
+            tourCompletedAssets: !nextVal,
+            tourCompletedIncome: !nextVal,
+            updatedAt: Date.now(),
+            userId: activeMode === 'demo' ? DEMO_USER_ID : (auth.currentUser?.uid || 'guest')
+          })
+        );
+        if (activeMode === 'live') {
+          syncWithFirebase().catch(logger.error);
+        }
+        showToast(nextVal ? 'Подсказки включены для всех разделов' : 'Подсказки отключены');
+      }
+    } catch (e) {
+      logger.error(e);
+    }
+  };
+
+  const handleConfirmEnterDemo = async () => {
+    setShowEnterDemoConfirm(false);
+    await enterDemo();
+    onTabChange('dashboard');
+  };
+
+  const handleConfirmResetDemo = async () => {
+    setShowResetDemoConfirm(false);
+    await resetDemo();
+  };
+
+  const handleExitDemo = async () => {
+    await exitDemo();
+    onTabChange('dashboard');
   };
 
   return (
@@ -242,9 +293,16 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
             <div className="bg-white/60 dark:bg-slate-950/60 backdrop-blur-md border border-slate-200/50 dark:border-white/10 w-10 h-10 flex items-center justify-center rounded-xl shadow-lg shadow-primary-500/10 transition-all group-hover:scale-105 active:scale-95 mx-0 shrink-0">
               <SproutlyLogo className="w-6 h-6 text-primary-500 dark:text-primary-400 drop-shadow-[0_0_8px_rgba(var(--rgb-primary),0.4)]" />
             </div>
-            <span className="block font-black text-lg tracking-tighter text-slate-950 dark:text-white font-mono uppercase whitespace-nowrap">
-              SPROUTLY<span className="inline-block w-1 h-1 bg-primary-500 rounded-full animate-pulse mx-0.5" />PRO
-            </span>
+            <div className="min-w-0 flex flex-col justify-center gap-0.5">
+              <span className="block font-black text-lg tracking-tighter text-slate-950 dark:text-white font-mono uppercase whitespace-nowrap leading-tight">
+                SPROUTLY<span className="inline-block w-1 h-1 bg-primary-500 rounded-full animate-pulse mx-0.5" /><span className="text-primary-500 dark:text-primary-400">PRO</span>
+              </span>
+              {isDemo && (
+                <span className="self-start inline-flex items-center text-[8px] font-black uppercase tracking-widest leading-none shrink-0 text-primary-600 dark:text-primary-400 whitespace-nowrap max-w-fit">
+                  Демо
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -285,28 +343,46 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
 
         <div className="mt-auto flex flex-col gap-2">
           {/* Sync Indicator Desktop */}
-          <motion.div
-            initial={false}
-            animate={{
-              opacity: syncStatus !== 'idle' ? 1 : 0,
-              height: syncStatus !== 'idle' ? 'auto' : 0,
-              y: syncStatus !== 'idle' ? 0 : 10,
-              pointerEvents: syncStatus !== 'idle' ? 'auto' : 'none'
-            }}
-            transition={{ duration: 0.3, ease: "easeInOut" }}
-            className="overflow-hidden flex items-center justify-start"
-          >
-            <SyncStatusCircle syncStatus={syncStatus} onRetry={handleRetrySync} />
-          </motion.div>
+          {!isDemo && (
+            <motion.div
+              initial={false}
+              animate={{
+                opacity: syncStatus !== 'idle' ? 1 : 0,
+                height: syncStatus !== 'idle' ? 'auto' : 0,
+                y: syncStatus !== 'idle' ? 0 : 10,
+                pointerEvents: syncStatus !== 'idle' ? 'auto' : 'none'
+              }}
+              transition={{ duration: 0.3, ease: "easeInOut" }}
+              className="overflow-hidden flex items-center justify-start"
+            >
+              <SyncStatusCircle syncStatus={syncStatus} onRetry={handleRetrySync} />
+            </motion.div>
+          )}
 
-          <div className="flex items-center bg-slate-50/80 dark:bg-slate-900/60 rounded-2xl border border-slate-200/50 dark:border-white/[0.06] p-1.5 gap-1 shadow-sm">
-            <Menu as="div" className="relative flex-1">
-              {user ? (
-                <Menu.Button className="w-full h-10 flex items-center justify-between px-2 bg-transparent hover:bg-white dark:hover:bg-slate-800/50 rounded-xl transition-all cursor-pointer outline-none group">
+          <div className="flex items-center bg-slate-50/80 dark:bg-slate-900/60 rounded-2xl border border-slate-200/50 dark:border-white/[0.06] p-1 gap-1 shadow-sm">
+            <Menu as="div" className="relative flex-1 min-w-0">
+              {isDemo ? (
+                <Menu.Button className="w-full h-10 flex items-center gap-2.5 px-2 bg-transparent hover:bg-white dark:hover:bg-slate-800/50 rounded-xl transition-colors duration-150 active:scale-100 cursor-pointer outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 text-left">
                   <div className="relative shrink-0 flex items-center">
-                    <img src={user.photoURL || undefined} alt="" className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-600 shadow-[0_2px_8px_rgba(0,0,0,0.1)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4)] transition-transform group-hover:scale-105" referrerPolicy="no-referrer" />
+                    <div className="w-7 h-7 rounded-lg bg-primary-500/15 dark:bg-primary-500/20 border border-primary-500/30 dark:border-primary-400/30 flex items-center justify-center text-primary-600 dark:text-primary-400 shadow-sm">
+                      <FlaskConical className="w-4 h-4 stroke-[2px]" />
+                    </div>
                   </div>
-                  <div className="flex flex-col min-w-0 flex-1 ml-3 text-left justify-center">
+                  <div className="flex flex-col min-w-0 flex-1 justify-center">
+                    <div className="truncate text-[11px] font-black leading-tight text-slate-900 dark:text-white uppercase tracking-wider">
+                      Демо-режим
+                    </div>
+                    <div className="text-[8px] font-bold text-primary-600 dark:text-primary-400 uppercase tracking-widest leading-none mt-0.5">
+                      Песочница
+                    </div>
+                  </div>
+                </Menu.Button>
+              ) : user ? (
+                <Menu.Button className="w-full h-10 flex items-center gap-2.5 px-2 bg-transparent hover:bg-white dark:hover:bg-slate-800/50 rounded-xl transition-colors duration-150 active:scale-100 cursor-pointer outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0">
+                  <div className="relative shrink-0 flex items-center">
+                    <img src={user.photoURL || undefined} alt="" className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-600 shadow-[0_2px_8px_rgba(0,0,0,0.1)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4)]" referrerPolicy="no-referrer" />
+                  </div>
+                  <div className="flex flex-col min-w-0 flex-1 text-left justify-center">
                     <div className="truncate text-[12px] font-black leading-tight text-slate-950 dark:text-white">
                       {user.displayName ? (user.displayName.split(' ').length > 1 ? `${user.displayName.split(' ')[0][0].toUpperCase()}. ${user.displayName.split(' ').slice(1).join(' ')}` : user.displayName) : user.email?.split('@')[0]}
                     </div>
@@ -318,13 +394,13 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                   </div>
                 </Menu.Button>
               ) : (
-                <Menu.Button className="w-full h-10 flex items-center justify-between px-2 bg-transparent hover:bg-white dark:hover:bg-slate-800/50 rounded-xl transition-all cursor-pointer outline-none group text-left">
+                <Menu.Button className="w-full h-10 flex items-center gap-2.5 px-2 bg-transparent hover:bg-white dark:hover:bg-slate-800/50 rounded-xl transition-colors duration-150 active:scale-100 cursor-pointer outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 text-left">
                   <div className="relative shrink-0 flex items-center">
-                    <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400 group-hover:scale-105 transition-transform shadow-sm">
+                    <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400 shadow-sm">
                       <User className="w-4 h-4" />
                     </div>
                   </div>
-                  <div className="flex flex-col min-w-0 flex-1 ml-3 justify-center">
+                  <div className="flex flex-col min-w-0 flex-1 justify-center">
                     <div className="truncate text-[11px] font-black leading-tight text-slate-900 dark:text-white uppercase tracking-wider">
                       Гость
                     </div>
@@ -343,15 +419,15 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                 leaveFrom="transform opacity-100 scale-100 translate-y-0"
                 leaveTo="transform opacity-0 scale-95 translate-y-2"
               >
-                <Menu.Items className="absolute bottom-full mb-2 left-0 min-w-[220px] w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden outline-none p-1.5 flex flex-col gap-1">
-                  {!user && (
+                <Menu.Items className="absolute bottom-full mb-2 left-0 min-w-[220px] w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.1)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden outline-none p-2 flex flex-col gap-0.5">
+                  {!isDemo && !user && (
                     <>
                       <Menu.Item>
-                        {({ active }) => (
+                        {() => (
                           <button
                             onClick={signInWithGoogle}
                             className={cn(
-                              "w-full flex items-center justify-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all text-white bg-primary-600 hover:bg-primary-500 active:scale-95 shadow-md shadow-primary-500/10 cursor-pointer"
+                              "w-full flex items-center justify-center gap-3 px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-colors duration-150 text-white bg-primary-600 hover:bg-primary-500 active:scale-[0.99] shadow-md shadow-primary-500/10 cursor-pointer"
                             )}
                           >
                             <User className="w-4 h-4 shrink-0 text-white" />
@@ -359,7 +435,7 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                           </button>
                         )}
                       </Menu.Item>
-                      <div className="h-px bg-slate-200/50 dark:bg-slate-800/50 my-1 font-sans" />
+                      <div className="h-px bg-slate-200/60 dark:bg-slate-800/70 my-1.5 mx-1" />
                     </>
                   )}
 
@@ -370,11 +446,11 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                           setTimeout(() => window.dispatchEvent(new Event('app:show_release_notes')), 150);
                         }}
                         className={cn(
-                          "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
+                          "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
                           active ? "bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-500" : "text-slate-600 dark:text-slate-300"
                         )}
                       >
-                        <Sparkles className="w-5 h-5 shrink-0 animate-pulse" />
+                        <Sparkles className="w-5 h-5 shrink-0" />
                         <span>Что нового?</span>
                       </button>
                     )}
@@ -386,31 +462,14 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                         ? !(appSettings.tourCompleted && appSettings.tourCompletedAssets && appSettings.tourCompletedIncome)
                         : false;
                       return (
-                        <div className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300">
+                        <div className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300">
                           <div className="flex items-center gap-3">
                             <Map className="w-5 h-5 shrink-0" />
                             <span>Подсказки</span>
                           </div>
                           <button
                             onClick={async () => {
-                              const nextVal = !showTourHints;
-                              try {
-                                const settings = await db.appSettings.get('main');
-                                if (settings) {
-                                  await db.appSettings.put({
-                                    ...settings,
-                                    tourCompleted: !nextVal,
-                                    tourCompletedAssets: !nextVal,
-                                    tourCompletedIncome: !nextVal,
-                                    updatedAt: Date.now(),
-                                    userId: auth.currentUser?.uid || 'guest'
-                                  });
-                                  syncWithFirebase();
-                                  showToast(nextVal ? 'Подсказки включены для всех разделов' : 'Подсказки отключены');
-                                }
-                              } catch (e) {
-                                logger.error(e);
-                              }
+                              await handleToggleTourHints(!showTourHints);
                               close();
                             }}
                             className={cn(
@@ -433,31 +492,85 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                     }}
                   </Menu.Item>
 
-                  {user && (
+                  {!isDemo && (
                     <Menu.Item>
                       {({ active }) => (
                         <button
-                          onClick={() => setShowLogoutConfirm(true)}
+                          onClick={() => setShowEnterDemoConfirm(true)}
                           className={cn(
-                            "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
-                            active ? "bg-rose-50 dark:bg-rose-500/10 text-rose-600" : "text-rose-500"
+                            "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
+                            active ? "bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400" : "text-slate-600 dark:text-slate-300"
                           )}
                         >
-                          <LogOut className="w-5 h-5 shrink-0" />
-                          <span>Выйти из аккаунта</span>
+                          <FlaskConical className="w-5 h-5 shrink-0" />
+                          <span>Демо-режим</span>
                         </button>
                       )}
                     </Menu.Item>
+                  )}
+
+                  {isDemo && (
+                    <>
+                      <div className="h-px bg-slate-200/60 dark:bg-slate-800/70 my-1.5 mx-1" />
+                      <Menu.Item>
+                        {({ active }) => (
+                          <button
+                            onClick={() => setShowResetDemoConfirm(true)}
+                            className={cn(
+                              "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
+                              active ? "bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400" : "text-slate-600 dark:text-slate-300"
+                            )}
+                          >
+                            <RotateCcw className="w-5 h-5 shrink-0" />
+                            <span>Сбросить песочницу</span>
+                          </button>
+                        )}
+                      </Menu.Item>
+                      <Menu.Item>
+                        {({ active }) => (
+                          <button
+                            onClick={handleExitDemo}
+                            className={cn(
+                              "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
+                              active ? "bg-rose-50 dark:bg-rose-500/10 text-rose-600" : "text-rose-500"
+                            )}
+                          >
+                            <LogOut className="w-5 h-5 shrink-0" />
+                            <span>Выйти из демо</span>
+                          </button>
+                        )}
+                      </Menu.Item>
+                    </>
+                  )}
+
+                  {!isDemo && user && (
+                    <>
+                      <div className="h-px bg-slate-200/60 dark:bg-slate-800/70 my-1.5 mx-1" />
+                      <Menu.Item>
+                        {({ active }) => (
+                          <button
+                            onClick={() => setShowLogoutConfirm(true)}
+                            className={cn(
+                              "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer",
+                              active ? "bg-rose-50 dark:bg-rose-500/10 text-rose-600" : "text-rose-500"
+                            )}
+                          >
+                            <LogOut className="w-5 h-5 shrink-0" />
+                            <span>Выйти из аккаунта</span>
+                          </button>
+                        )}
+                      </Menu.Item>
+                    </>
                   )}
                 </Menu.Items>
               </Transition>
             </Menu>
 
-            <div className="w-px h-6 bg-slate-200/60 dark:border-white/[0.08] mx-0.5" />
+            <div className="w-px h-5 shrink-0 bg-slate-200/80 dark:bg-white/[0.08]" />
 
             <button
               onClick={toggleTheme}
-              className="w-10 h-10 flex items-center justify-center rounded-xl bg-transparent text-slate-500 dark:text-slate-400 transition-all hover:bg-white dark:hover:bg-slate-800/60 hover:text-slate-800 dark:hover:text-slate-200 active:scale-95 group shrink-0"
+              className="w-9 h-9 flex items-center justify-center rounded-xl bg-transparent text-slate-500 dark:text-slate-400 transition-colors duration-150 hover:bg-white dark:hover:bg-slate-800/60 hover:text-slate-800 dark:hover:text-slate-200 active:scale-100 focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 shrink-0"
               title={theme === 'light' ? 'Включить темную тему' : 'Включить светлую тему'}
             >
               {theme === 'light' ? <Moon className="w-5 h-5 stroke-[1.5px]" /> : <Sun className="w-5 h-5 stroke-[1.5px]" />}
@@ -497,22 +610,43 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
               }
             }}
           >
-            <div className="bg-white/60 dark:bg-slate-950/60 backdrop-blur-md border border-slate-200/50 dark:border-white/10 w-10 h-10 flex items-center justify-center rounded-xl shadow-lg shadow-primary-500/10 shrink-0">
-              <SproutlyLogo className="w-6 h-6 text-primary-500 dark:text-primary-400 drop-shadow-[0_0_8px_rgba(var(--rgb-primary),0.4)]" />
+            <div className="bg-white/60 dark:bg-slate-950/60 backdrop-blur-md border border-slate-200/50 dark:border-white/10 w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl shadow-lg shadow-primary-500/10 shrink-0">
+              <SproutlyLogo className="w-5 h-5 sm:w-6 sm:h-6 text-primary-500 dark:text-primary-400 drop-shadow-[0_0_8px_rgba(var(--rgb-primary),0.4)]" />
             </div>
-            <span className="font-black text-lg tracking-tighter text-slate-950 dark:text-white font-mono uppercase whitespace-nowrap">
-              SPROUTLY<span className="inline-block w-1 h-1 bg-primary-500 rounded-full animate-pulse mx-0.5" />PRO
-            </span>
+            <div className="min-w-0 flex flex-col justify-center gap-0.5">
+              <span className="font-black text-lg tracking-tighter text-slate-950 dark:text-white font-mono uppercase whitespace-nowrap leading-tight">
+                SPROUTLY<span className="inline-block w-1 h-1 bg-primary-500 rounded-full animate-pulse mx-0.5" /><span className="text-primary-500 dark:text-primary-400">PRO</span>
+              </span>
+              {isDemo && (
+                <span className="self-start inline-flex items-center text-[8px] font-black uppercase tracking-widest leading-none shrink-0 text-primary-600 dark:text-primary-400 whitespace-nowrap max-w-fit">
+                  Демо
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Mobile Quick Exit Demo Button */}
+            {isDemo && (
+              <button
+                type="button"
+                disabled={isSwitching}
+                onClick={handleExitDemo}
+                className="w-9 h-9 rounded-xl border border-primary-500/30 dark:border-primary-400/30 bg-primary-500/10 dark:bg-[#0a1633]/90 backdrop-blur-xl text-primary-700 dark:text-primary-300 flex items-center justify-center shadow-sm active:scale-95 transition-all disabled:opacity-50 shrink-0 cursor-pointer"
+                title="Выйти из демо"
+                aria-label="Выйти из демо"
+              >
+                <LogOut className="w-4 h-4 stroke-[2px]" />
+              </button>
+            )}
+
             {/* Mobile Sync Status Circle - slides out smoothly from behind burger menu */}
             <AnimatePresence>
-              {syncStatus !== 'idle' && (
+              {!isDemo && syncStatus !== 'idle' && (
                 <motion.div
                   key="mobile-header-sync"
                   initial={{ width: 0, opacity: 0, x: 20, scale: 0.85, marginRight: 0 }}
-                  animate={{ width: 36, opacity: 1, x: 0, scale: 1, marginRight: 8 }}
+                  animate={{ width: 36, opacity: 1, x: 0, scale: 1, marginRight: 2 }}
                   exit={{ width: 0, opacity: 0, x: 20, scale: 0.85, marginRight: 0 }}
                   transition={{ type: "spring", stiffness: 420, damping: 28 }}
                   className="overflow-hidden flex items-center justify-end shrink-0"
@@ -556,7 +690,21 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                     leaveTo="transform opacity-0 scale-95 translate-y-2"
                   >
                     <Menu.Items className="absolute right-0 mt-2 min-w-[240px] w-max bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-panel shadow-panel dark:shadow-panel-dark z-50 overflow-hidden outline-none p-1.5 flex flex-col gap-1">
-                      {user ? (
+                      {isDemo ? (
+                        <div className="flex items-center gap-3 px-3 py-3 border-b border-slate-100 dark:border-slate-800/50 mb-1.5">
+                          <div className="w-10 h-10 rounded-xl bg-primary-500/15 dark:bg-primary-500/20 border border-primary-500/30 dark:border-primary-400/30 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0 shadow-sm">
+                            <FlaskConical className="w-5 h-5 stroke-[2px]" />
+                          </div>
+                          <div className="flex flex-col min-w-0">
+                            <div className="truncate text-[14px] font-black leading-tight text-slate-950 dark:text-white">
+                              Демо-режим
+                            </div>
+                            <div className="text-[11px] text-primary-600 dark:text-primary-400 font-medium truncate mt-[1px]">
+                              Песочница
+                            </div>
+                          </div>
+                        </div>
+                      ) : user ? (
                         <div className="flex items-center gap-3 px-3 py-3 border-b border-slate-100 dark:border-slate-800/50 mb-1.5">
                           <img src={user.photoURL || undefined} alt="" className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm" referrerPolicy="no-referrer" />
                           <div className="flex flex-col min-w-0">
@@ -631,24 +779,7 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                               </div>
                               <button
                                 onClick={async () => {
-                                  const nextVal = !showTourHints;
-                                  try {
-                                    const settings = await db.appSettings.get('main');
-                                    if (settings) {
-                                      await db.appSettings.put({
-                                        ...settings,
-                                        tourCompleted: !nextVal,
-                                        tourCompletedAssets: !nextVal,
-                                        tourCompletedIncome: !nextVal,
-                                        updatedAt: Date.now(),
-                                        userId: auth.currentUser?.uid || 'guest'
-                                      });
-                                      showToast(nextVal ? 'Подсказки включены для всех разделов' : 'Подсказки отключены');
-                                      syncWithFirebase();
-                                    }
-                                  } catch (e) {
-                                    logger.error(e);
-                                  }
+                                  await handleToggleTourHints(!showTourHints);
                                   close();
                                 }}
                                 className={cn(
@@ -671,7 +802,60 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                         }}
                       </Menu.Item>
 
-                      {user && (
+                      {!isDemo && (
+                        <Menu.Item>
+                          {({ active }) => (
+                            <button
+                              onClick={() => setShowEnterDemoConfirm(true)}
+                              className={cn(
+                                "w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap",
+                                active ? "bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400" : "text-slate-600 dark:text-slate-300"
+                              )}
+                            >
+                              <div className="flex items-center gap-3">
+                                <FlaskConical className="w-5 h-5 shrink-0" />
+                                <span>Демо-режим</span>
+                              </div>
+                            </button>
+                          )}
+                        </Menu.Item>
+                      )}
+
+                      {isDemo && (
+                        <>
+                          <div className="h-px bg-slate-100 dark:bg-slate-800/50 my-1" />
+                          <Menu.Item>
+                            {({ active }) => (
+                              <button
+                                onClick={() => setShowResetDemoConfirm(true)}
+                                className={cn(
+                                  "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap",
+                                  active ? "bg-primary-50 dark:bg-primary-500/10 text-primary-600 dark:text-primary-400" : "text-slate-600 dark:text-slate-300"
+                                )}
+                              >
+                                <RotateCcw className="w-5 h-5 shrink-0" />
+                                <span>Сбросить песочницу</span>
+                              </button>
+                            )}
+                          </Menu.Item>
+                          <Menu.Item>
+                            {({ active }) => (
+                              <button
+                                onClick={handleExitDemo}
+                                className={cn(
+                                  "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap",
+                                  active ? "bg-rose-50 dark:bg-rose-500/10 text-rose-600" : "text-rose-500"
+                                )}
+                              >
+                                <LogOut className="w-5 h-5 shrink-0" />
+                                <span>Выйти из демо</span>
+                              </button>
+                            )}
+                          </Menu.Item>
+                        </>
+                      )}
+
+                      {!isDemo && user && (
                         <Menu.Item>
                           {({ active }) => (
                             <button
@@ -783,8 +967,7 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
                       onClick={async () => {
                         setShowLogoutConfirm(false);
                         await logout();
-                        const { db: localDb } = await import('../../config/db');
-                        await localDb.delete();
+                        await liveDb.delete();
                         localStorage.clear();
                         window.location.reload();
                       }}
@@ -799,6 +982,18 @@ export function Layout({ children, activeTab, onTabChange, theme, isLocked = fal
           </Dialog>
         )}
       </AnimatePresence>
+
+      <EnterDemoConfirmModal
+        isOpen={showEnterDemoConfirm}
+        onClose={() => setShowEnterDemoConfirm(false)}
+        onConfirm={handleConfirmEnterDemo}
+      />
+
+      <ResetDemoConfirmModal
+        isOpen={showResetDemoConfirm}
+        onClose={() => setShowResetDemoConfirm(false)}
+        onConfirm={handleConfirmResetDemo}
+      />
 
       <ReleaseNotesDialog isLocked={isLocked} />
     </div>

@@ -27,7 +27,15 @@ import { Deposit, Bank } from "../../types";
 import { sanitizeDecimalInput } from "../../lib/numberInput";
 
 import { BankIconEditor } from "./BankIconEditor";
-import { db, syncWithFirebase } from "../../config/db";
+import {
+  DEMO_USER_ID,
+  enqueueDeletionIfLive,
+  getDataMode,
+  getDbForMode,
+  getDepositDraftStorageKey,
+  syncWithFirebase,
+  trackModeOperation,
+} from "../../config/db";
 import { cn } from "../../lib/utils";
 import { differenceInDays } from "date-fns";
 import { auth } from "../../config/firebase";
@@ -37,9 +45,12 @@ import {
   syncCustomBanksCache,
 } from "../../lib/banks";
 import { applySavingsAccountSnapshot } from "../../lib/depositCalculations";
+import { estimateBankWithholdingForYear } from "../../lib/unifiedFinance";
 import { getExchangeRates, getCachedExchangeRates, convertToRub, CurrencyRates } from "../../services/currency";
 import { formatCurrency } from "../../lib/taxCalculator";
 import { showToast } from "../../lib/toast";
+import { useDeposits } from "../../context/DepositsContext";
+import { useSettings } from "../../context/SettingsContext";
 
 import { DepositFormBankPicker } from "./DepositFormBankPicker";
 import { DepositFormFormulaSelect } from "./DepositFormFormulaSelect";
@@ -59,6 +70,8 @@ interface DepositFormProps {
 
 export function DepositForm({ deposit, onClose }: DepositFormProps) {
   const { safeClose, isSubmitting } = useSafeModalClose(onClose);
+  const { deposits: allDeposits } = useDeposits();
+  const { taxSettings } = useSettings();
   // Scroll locking handled by Dialog natively
 
   const [duration, setDuration] = useState<number | "">("");
@@ -260,6 +273,43 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
     return convertToRub(amt, formData.currency || "USD", rates);
   }, [formData.amount, formData.exchangeRateOnOpen, formData.currency, rates]);
 
+  const withholdingPreview = useMemo(() => {
+    if (!showWithheldTaxField) return null;
+    return estimateBankWithholdingForYear({
+      deposits: allDeposits,
+      draftDeposit: formData,
+      editingDepositId: deposit?.id,
+      year: selectedWithheldYear,
+      taxSettings: taxSettings || [],
+      currencyRates: rates,
+    });
+  }, [showWithheldTaxField, allDeposits, formData, deposit?.id, selectedWithheldYear, taxSettings, rates]);
+
+  const withholdingRatePct = withholdingPreview ? Math.round(withholdingPreview.rate * 100) : 13;
+  const withholdingPlaceholder = useMemo(() => {
+    if (!withholdingPreview || !formData.bank?.trim() || withholdingPreview.bankIncomeRub <= 0) {
+      return `Автопрогноз ${withholdingRatePct}%`;
+    }
+    if (withholdingPreview.estimatedWithheld > 0) {
+      return `~${Math.round(withholdingPreview.estimatedWithheld).toLocaleString("ru-RU")} ₽`;
+    }
+    return "0 ₽ (в пределах лимита)";
+  }, [withholdingPreview, formData.bank, withholdingRatePct]);
+
+  const withholdingHint = useMemo(() => {
+    if (!withholdingPreview || !formData.bank?.trim() || withholdingPreview.bankIncomeRub <= 0) {
+      return "Фактический НДФЛ из выписки банка";
+    }
+    if (withholdingPreview.estimatedWithheld > 0) {
+      return withholdingPreview.otherDepositsCount > 0
+        ? `Автопрогноз ${withholdingRatePct}% по банку (+ ещё ${withholdingPreview.otherDepositsCount} вкл.) · факт приоритетнее`
+        : `Автопрогноз ${withholdingRatePct}% сверх лимита · факт из выписки приоритетнее`;
+    }
+    return withholdingPreview.otherDepositsCount > 0
+      ? `Доход по банку (+ ещё ${withholdingPreview.otherDepositsCount} вкл.) ниже лимита · факт приоритетнее`
+      : "Доход по банку ниже лимита · факт из выписки приоритетнее";
+  }, [withholdingPreview, formData.bank, withholdingRatePct]);
+
   const handleStepRate = (delta: number) => {
     const current = Number(rateStr.replace(",", ".")) || 0;
     const next = Math.max(0, Math.round((current + delta) * 10) / 10);
@@ -278,7 +328,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
     if (!deposit && !isDraftInitializedRef.current) {
       isDraftInitializedRef.current = true;
       try {
-        const stored = localStorage.getItem("new_deposit_draft");
+        const stored = localStorage.getItem(getDepositDraftStorageKey());
         if (stored) {
           const parsed = JSON.parse(stored);
           const f = parsed?.formData;
@@ -334,12 +384,12 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
         duration,
       };
       try {
-        localStorage.setItem("new_deposit_draft", JSON.stringify(draftPayload));
+        localStorage.setItem(getDepositDraftStorageKey(), JSON.stringify(draftPayload));
       } catch (e) {
         logger.error("Failed to save deposit draft:", e);
       }
     } else {
-      localStorage.removeItem("new_deposit_draft");
+      localStorage.removeItem(getDepositDraftStorageKey());
     }
   }, [formData, duration, deposit, hasDraft]);
 
@@ -347,7 +397,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
     let data = draftData;
     if (!data) {
       try {
-        const stored = localStorage.getItem("new_deposit_draft");
+        const stored = localStorage.getItem(getDepositDraftStorageKey());
         if (stored) data = JSON.parse(stored);
       } catch (e) {
         logger.error("Failed to parse stored draft:", e);
@@ -405,7 +455,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
 
   const handleDiscardDraft = () => {
     try {
-      localStorage.removeItem("new_deposit_draft");
+      localStorage.removeItem(getDepositDraftStorageKey());
     } catch (e) {
       logger.error("Failed to remove draft:", e);
     }
@@ -431,6 +481,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
        
       setFormData({
         ...deposit,
+        sourceNote: deposit.sourceNote ?? "",
+        comment: deposit.comment ?? "",
         startDate: isNaN(startDate.getTime()) ? new Date() : startDate,
         endDate: endDate && !isNaN(endDate.getTime()) ? endDate : null,
       });
@@ -458,17 +510,19 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
 
   const handleSaveNewBank = async () => {
     if (!newBank.name) return;
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
     const user = auth.currentUser;
     const bankToSave = {
       ...newBank,
       isCustom: true,
-      userId: user?.uid,
+      userId: activeMode === "demo" ? DEMO_USER_ID : user?.uid,
       logoText: newBank.name.charAt(0).toUpperCase(),
       updatedAt: Date.now(),
     } as Bank;
 
     // Dexie will auto-generate id since banks table uses ++id or preserve existing
-    const id = await db.banks.put(bankToSave);
+    const id = await trackModeOperation(activeMode, targetDb.banks.put(bankToSave));
     const savedBank = { ...bankToSave, id };
 
     // Sync synchronous RAM cache immediately
@@ -486,7 +540,9 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
     setShowBankEditor(false);
 
     // Sync with Firebase in background
-    syncWithFirebase().catch(logger.error);
+    if (activeMode === "live") {
+      syncWithFirebase().catch(logger.error);
+    }
   };
 
   const handleEditBank = (e: React.MouseEvent, bank: Bank) => {
@@ -506,29 +562,30 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
 
   const confirmDeleteBank = async () => {
     if (!bankToDelete) return;
-    await db.banks.delete(bankToDelete);
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    const targetBankId = bankToDelete;
+    await trackModeOperation(
+      activeMode,
+      (async () => {
+        await targetDb.banks.delete(targetBankId);
+        if (activeMode === "live") {
+          await enqueueDeletionIfLive("banks", targetBankId);
+        }
+      })()
+    );
     await syncCustomBanksCache(); // Sync RAM cache
-    setBanks((prev) => prev.filter((b) => b.id !== bankToDelete));
-    const deletedBank = banks.find((b) => b.id === bankToDelete);
+    setBanks((prev) => prev.filter((b) => b.id !== targetBankId));
+    const deletedBank = banks.find((b) => b.id === targetBankId);
     if (formData.bank === deletedBank?.name) {
       setFormData((prev) => ({ ...prev, bank: "" }));
-    }
-    const user = auth.currentUser;
-    if (user) {
-      const firestoreDocId =
-        typeof bankToDelete === "number"
-          ? `${user.uid}_${bankToDelete}`
-          : String(bankToDelete);
-      await db.deletedQueue.put({
-        collection: "banks",
-        docId: firestoreDocId,
-        timestamp: Date.now(),
-      });
     }
     setBankToDelete(null);
 
     // Sync deletion with Firebase in background
-    syncWithFirebase().catch(logger.error);
+    if (activeMode === "live") {
+      syncWithFirebase().catch(logger.error);
+    }
   };
 
   const handleDeleteBank = (e: React.MouseEvent, bankId: string | number) => {
@@ -541,10 +598,12 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
     e.preventDefault();
     safeClose(async () => {
       try {
+        const activeMode = getDataMode();
+        const targetDb = getDbForMode(activeMode);
         const user = auth.currentUser;
         const dataToSave = {
           ...formData,
-          userId: user?.uid || undefined,
+          userId: activeMode === "demo" ? DEMO_USER_ID : (user?.uid || undefined),
           updatedAt: Date.now(),
           bank: formData.bank || "Неизвестный банк",
           startDate: formData.startDate || new Date(),
@@ -554,16 +613,18 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
 
         if (deposit?.id) {
           const snappedDeposit = applySavingsAccountSnapshot(deposit, dataToSave);
-          await db.deposits.put({ ...snappedDeposit, id: deposit.id });
+          await trackModeOperation(activeMode, targetDb.deposits.put({ ...snappedDeposit, id: deposit.id }));
         } else {
           const newId =
             typeof crypto !== "undefined" && crypto.randomUUID
               ? crypto.randomUUID()
               : Math.random().toString(36).substr(2, 9) + Date.now();
-          await db.deposits.put({ ...dataToSave, id: newId });
-          localStorage.removeItem("new_deposit_draft");
+          await trackModeOperation(activeMode, targetDb.deposits.put({ ...dataToSave, id: newId }));
+          localStorage.removeItem(getDepositDraftStorageKey(activeMode));
         }
-        syncWithFirebase().catch(logger.error);
+        if (activeMode === "live") {
+          syncWithFirebase().catch(logger.error);
+        }
       } catch (err) {
         logger.error("Error saving deposit:", err);
         showToast("Ошибка при сохранении вклада", "error");
@@ -596,51 +657,57 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
       >
         <Dialog.Panel as={Fragment}>
           <motion.div
-            initial={{ opacity: 0, y: 48, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
             exit={{
               opacity: 0,
-              y: 32,
-              scale: 0.98,
-              transition: { duration: 0.18, ease: "easeInOut" },
+              y: 16,
+              transition: { duration: 0.16, ease: "easeInOut" },
             }}
             transition={{
               type: "spring",
-              damping: 32,
-              stiffness: 380,
+              damping: 36,
+              stiffness: 420,
               mass: 0.8,
             }}
             style={keyboardPanelStyle}
-            className="bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] w-full max-w-xl pointer-events-auto transform-gpu will-change-[transform,opacity]"
+            className="bg-white dark:bg-slate-950 rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800/50 flex flex-col h-auto max-h-[90dvh] sm:max-h-[90vh] w-full max-w-xl pointer-events-auto"
           >
             <div
               className={cn(
-                "border-b border-slate-200 dark:border-slate-800 flex flex-col shrink-0",
-                isKeyboardOpen ? "px-5 py-3 gap-1" : "px-6 py-5 sm:px-8 sm:py-6 gap-3"
+                "border-b border-slate-200 dark:border-slate-800 flex flex-col shrink-0 bg-white dark:bg-slate-950",
+                isKeyboardOpen ? "px-5 py-3 gap-1" : "px-5 py-4 sm:px-7 sm:py-5 gap-3"
               )}
             >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-deposit-100 dark:bg-deposit-500/20 flex items-center justify-center text-deposit-600 dark:text-deposit-400 shrink-0">
-                      <Landmark className="w-4 h-4 stroke-[2.5px]" />
-                    </div>
-                    {deposit ? "Редактировать вклад" : "Новый вклад"}
-                  </h3>
-                  {!isKeyboardOpen && (
-                    <p className="text-slate-500 dark:text-slate-400 text-[10px] sm:text-xs font-medium mt-1">
-                      Заполните данные для точного расчета налога
-                    </p>
-                  )}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={cn(
+                      "rounded-xl bg-deposit-100 dark:bg-deposit-500/15 flex items-center justify-center text-deposit-600 dark:text-deposit-400 shrink-0",
+                      isKeyboardOpen ? "w-8 h-8 rounded-lg" : "w-10 h-10 sm:w-11 sm:h-11"
+                    )}
+                  >
+                    <Landmark className={cn("stroke-[2px]", isKeyboardOpen ? "w-4 h-4" : "w-5 h-5 sm:w-6 sm:h-6")} />
+                  </div>
+                  <div className="flex flex-col justify-center min-w-0">
+                    <Dialog.Title
+                      as="h3"
+                      className="text-lg sm:text-xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight truncate"
+                    >
+                      {deposit ? "Редактировать вклад" : "Новый вклад"}
+                    </Dialog.Title>
+                    {!isKeyboardOpen && (
+                      <p className="text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs font-medium leading-tight mt-0.5 truncate">
+                        Параметры вклада и расчёта налога
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => safeClose()}
                   aria-label="Закрыть"
-                  className={cn(
-                    "relative p-2 hover:bg-slate-50 dark:hover:bg-white/5 rounded-full transition-all active:scale-90 cursor-pointer -mr-2 sm:-mr-2 after:content-[''] after:absolute after:-inset-1.5",
-                    !isKeyboardOpen && "-mt-2"
-                  )}
+                  className="w-9 h-9 shrink-0 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/5 rounded-full transition-colors active:scale-90 cursor-pointer relative after:content-[''] after:absolute after:-inset-1.5"
                 >
                   <X className="w-5 h-5 text-slate-500" />
                 </button>
@@ -651,14 +718,14 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
               onSubmit={handleSubmit}
               className="flex flex-col shrink min-h-0 relative"
             >
-              <div ref={modalBodyRef} className="shrink min-h-0 overflow-y-auto overscroll-contain custom-scrollbar [scrollbar-gutter:stable] relative">
-                <div className="p-4 sm:p-5 flex flex-col gap-4 flex-shrink-0">
+              <div ref={modalBodyRef} className="shrink min-h-0 overflow-y-auto overscroll-contain [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] relative">
+                <div className="px-5 py-4 sm:px-7 sm:py-6 flex flex-col gap-4 sm:gap-5 flex-shrink-0">
               <div
                 className={cn(
                   "grid transition-[grid-template-rows,opacity,margin] duration-300 ease-out",
                   hasDraft
                     ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
-                    : "grid-rows-[0fr] opacity-0 -mt-4 pointer-events-none"
+                    : "grid-rows-[0fr] opacity-0 -mt-4 sm:-mt-5 pointer-events-none"
                 )}
               >
                 <div className="overflow-hidden">
@@ -731,7 +798,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
                 <DepositFormBankPicker
                   formData={formData}
                   setFormData={setFormData}
@@ -754,8 +821,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                   }
                 >
                 {({ open }) => (
-                <div className={cn("space-y-2 relative", open ? "z-[60]" : "z-30")}>
-                  <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                <div className={cn("space-y-1.5 relative", open ? "z-[60]" : "z-30")}>
+                  <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                     <Wallet className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
                     Сумма
                   </label>
@@ -865,13 +932,13 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                   "grid",
                   isForeignCurrency
                     ? "grid-rows-[1fr] opacity-100 pointer-events-auto"
-                    : "grid-rows-[0fr] opacity-0 -mt-4 pointer-events-none"
+                    : "grid-rows-[0fr] opacity-0 -mt-4 sm:-mt-5 pointer-events-none"
                 )}
               >
                 <div className="overflow-hidden">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 py-0.5">
-                    <div className="space-y-2">
-                      <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 py-0.5">
+                    <div className="space-y-1.5">
+                      <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                         <TrendingUp className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px] shrink-0" />{" "}
                         Курс ЦБ на дату открытия (₽)
                       </label>
@@ -922,8 +989,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       </p>
                     </div>
 
-                    <div className="space-y-2">
-                      <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center justify-between gap-2">
+                    <div className="space-y-1.5">
+                      <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center justify-between gap-2">
                         <span className="flex items-center gap-2 truncate">
                           <Coins className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px] shrink-0" />{" "}
                           Эквивалент в рублях
@@ -983,9 +1050,9 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       <X size={18} strokeWidth={2.5} />
                     </button>
                   </div>
-                  <div className="relative flex flex-col gap-6">
+                  <div className="relative flex flex-col gap-4 sm:gap-5">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div className="space-y-2 sm:col-span-2">
+                      <div className="space-y-1.5 sm:col-span-2">
                         <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                           Название банка
                         </label>
@@ -1037,7 +1104,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
 
                 <DepositFormDateFields
                   formData={formData}
@@ -1048,8 +1115,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                   setDuration={setDuration}
                 />
 
-                <div className="space-y-2">
-                  <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                <div className="space-y-1.5">
+                  <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                     <Percent className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
                     Ставка (%)
                   </label>
@@ -1096,21 +1163,21 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
                 <DepositFormFormulaSelect
                   formData={formData}
                   setFormData={setFormData}
                 />
 
-                <div className="space-y-2">
-                  <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                <div className="space-y-1.5">
+                  <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                     <Info className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
                     Примечание
                   </label>
                   <div className="relative">
                     <input
                       type="text"
-                      value={formData.sourceNote}
+                      value={formData.sourceNote ?? ""}
                       onChange={(e) =>
                         setFormData({ ...formData, sourceNote: e.target.value })
                       }
@@ -1129,9 +1196,9 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+                <div className="space-y-1.5">
+                  <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                     <HandCoins className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
                     Факт. доход (₽)
                   </label>
@@ -1170,18 +1237,18 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                   </div>
                   {showWithheldTaxField && (
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 px-1 leading-snug">
-                      Указывайте брутто — до удержания НДФЛ банком
+                      Указывайте сумму до удержания НДФЛ банком
                     </p>
                   )}
                 </div>
 
                 {showWithheldTaxField && (
-                  <div className="space-y-2">
-                    <div className="min-h-6 flex items-center justify-between gap-2">
+                  <div className="space-y-1.5">
+                    <div className="min-h-5 flex items-center justify-between gap-2">
                       <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2 min-w-0">
                         <ReceiptRussianRuble className="w-3.5 h-3.5 text-rose-500 stroke-[1.5px] shrink-0" />{" "}
                         <span className="truncate">
-                          Удержано банком (₽){!isMultiYearWithholding ? ` · ${selectedWithheldYear}` : ""}
+                          Удержано банком (~₽){!isMultiYearWithholding ? ` · ${selectedWithheldYear}` : ""}
                         </span>
                       </label>
                       {isMultiYearWithholding && (
@@ -1237,7 +1304,7 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                           }
                         }}
                         className={cn("apple-input w-full tabular-nums text-sm", Boolean(withheldTaxStr) && "pr-9")}
-                        placeholder="Автопрогноз 13%"
+                        placeholder={withholdingPlaceholder}
                       />
                       {Boolean(withheldTaxStr) && (
                         <div className="absolute right-2.5 top-1/2 -translate-y-1/2">
@@ -1267,22 +1334,22 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       )}
                     </div>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 px-1 leading-snug">
-                      Фактический НДФЛ из выписки банка для точной сверки с ФНС
+                      {withholdingHint}
                     </p>
                   </div>
                 )}
 
-                <div className="space-y-2 md:col-span-2">
-                  <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                <div className="space-y-1.5 md:col-span-2">
+                  <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
                     <Info className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
                     Комментарий
                   </label>
                   <textarea
-                    value={formData.comment}
+                    value={formData.comment ?? ""}
                     onChange={(e) =>
                       setFormData({ ...formData, comment: e.target.value })
                     }
-                    className="apple-input w-full min-h-[80px] max-h-[160px] resize-none overflow-y-auto custom-scrollbar"
+                    className="apple-input w-full min-h-[80px] max-h-[160px] resize-none overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
                     placeholder="Дополнительные детали..."
                   />
                 </div>
@@ -1293,8 +1360,8 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
             className={cn(
               "shrink-0 flex gap-3 sm:gap-2 sm:flex-row justify-end border-t border-slate-200/50 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-950 z-20",
               isKeyboardOpen
-                ? "px-4 py-2.5"
-                : "px-5 sm:px-6 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:pb-6"
+                ? "px-5 py-2.5"
+                : "px-5 sm:px-7 pt-4 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] sm:py-5"
             )}
           >
               <button
@@ -1391,14 +1458,14 @@ export function DepositForm({ deposit, onClose }: DepositFormProps) {
                       type="button"
                       ref={cancelDeleteBankRef}
                       onClick={() => setBankToDelete(null)}
-                      className="flex-1 px-4 py-3 rounded-2xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold transition-all border border-slate-200/60 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 shadow-sm text-sm uppercase tracking-wide flex items-center justify-center"
+                      className="flex-1 px-4 py-3 rounded-2xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-200 border border-slate-200/60 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 shadow-sm text-sm uppercase tracking-wide flex items-center justify-center"
                     >
                       Отмена
                     </button>
                     <button
                       type="button"
                       onClick={confirmDeleteBank}
-                      className="flex-1 px-4 py-3 rounded-2xl bg-rose-500 hover:bg-rose-600 active:scale-95 text-white font-bold transition-all shadow-[0_4px_16px_rgba(244,63,94,0.3)] hover:shadow-[0_4px_20px_rgba(244,63,94,0.4)] flex items-center justify-center text-sm uppercase tracking-wide"
+                      className="flex-1 px-4 py-3 rounded-2xl bg-rose-500 hover:bg-rose-600 active:scale-95 text-white font-bold transition-[color,background-color,border-color,box-shadow,transform] duration-200 shadow-[0_4px_16px_rgba(244,63,94,0.3)] hover:shadow-[0_4px_20px_rgba(244,63,94,0.4)] flex items-center justify-center text-sm uppercase tracking-wide"
                     >
                       Удалить
                     </button>

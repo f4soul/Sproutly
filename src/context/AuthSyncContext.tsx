@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { User, onAuthStateChanged, auth } from '../config/firebase';
-import { startRealTimeSync, stopRealTimeSync, clearLocalData, syncWithFirebase } from '../config/db';
+import { startRealTimeSync, stopRealTimeSync, clearLocalData, syncWithFirebase, isDemoMode, liveDb } from '../config/db';
 import { logger } from '../lib/logger';
+import { useDataMode } from './DataModeContext';
 
 interface AuthSyncContextType {
   user: User | null;
@@ -13,8 +14,11 @@ interface AuthSyncContextType {
 const AuthSyncContext = createContext<AuthSyncContextType | null>(null);
 
 export const AuthSyncProvider = ({ children }: { children: ReactNode }) => {
+  const { isDemo, mode, epoch } = useDataMode();
   const globalAuthInitialized = useRef(false);
   const globalLastUserUid = useRef<string | null>(null);
+  const currentUserRef = useRef<User | null>(null);
+  const prevModeRef = useRef(mode);
 
   const [user, setUser] = useState<User | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
@@ -22,11 +26,18 @@ export const AuthSyncProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      currentUserRef.current = currentUser;
       setUser(currentUser);
       setIsAuthReady(true);
       const uid = currentUser?.uid || null;
 
       if (currentUser) {
+        if (isDemoMode()) {
+          globalLastUserUid.current = uid;
+          globalAuthInitialized.current = false;
+          setSyncStatus('idle');
+          return;
+        }
         if (!globalAuthInitialized.current || globalLastUserUid.current !== uid) {
           globalAuthInitialized.current = true;
           globalLastUserUid.current = uid;
@@ -37,7 +48,9 @@ export const AuthSyncProvider = ({ children }: { children: ReactNode }) => {
           // Auto-sync device push token if notifications are already granted by browser
           if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
             import('../services/notifications').then(({ syncFcmToken }) => {
-              syncFcmToken().catch((err) => logger.warn("FCM auto-sync on login:", err));
+              if (!isDemoMode()) {
+                syncFcmToken().catch((err) => logger.warn("FCM auto-sync on login:", err));
+              }
             });
           }
         }
@@ -48,7 +61,7 @@ export const AuthSyncProvider = ({ children }: { children: ReactNode }) => {
           globalLastUserUid.current = null;
           globalAuthInitialized.current = false;
           try {
-            await clearLocalData();
+            await clearLocalData(liveDb);
           } catch (e) {
             logger.error("Failed to clear local data on logout:", e);
           }
@@ -57,6 +70,25 @@ export const AuthSyncProvider = ({ children }: { children: ReactNode }) => {
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    const prevMode = prevModeRef.current;
+    prevModeRef.current = mode;
+
+    if (isDemo) {
+      stopRealTimeSync();
+      setSyncStatus('idle');
+      return;
+    }
+
+    if (prevMode === 'demo' && mode === 'live' && currentUserRef.current) {
+      globalAuthInitialized.current = true;
+      globalLastUserUid.current = currentUserRef.current.uid;
+      setSyncStatus('syncing');
+      startRealTimeSync(currentUserRef.current);
+      syncWithFirebase().catch(logger.error);
+    }
+  }, [isDemo, mode, epoch]);
 
   return (
     <AuthSyncContext.Provider value={{ user, isAuthReady, syncStatus, setSyncStatus }}>

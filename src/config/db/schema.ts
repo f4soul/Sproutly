@@ -1,6 +1,9 @@
 import Dexie, { type Table } from 'dexie';
 import { logger } from '../../lib/logger';
 import { Deposit, CashAsset, InvestmentAsset, CryptoAsset, TaxYearSettings, AppSettings, Bank, DeletedRecord, ProductionCalendar } from '../../types';
+import { getDefaultDepositTaxSettings } from '../../lib/constants';
+import { getInitialTheme } from '../../lib/theme';
+import { DataMode, createRoutedDbProxy, getDataMode } from './mode';
 
 export class MyDepositsDB extends Dexie {
   deposits!: Table<Deposit, string | number>;
@@ -14,8 +17,8 @@ export class MyDepositsDB extends Dexie {
   calendarData!: Table<ProductionCalendar, number>;
   deletedQueue!: Table<DeletedRecord, number>;
 
-  constructor() {
-    super('MyDepositsDB');
+  constructor(dbName = 'MyDepositsDB') {
+    super(dbName);
     this.version(10).stores({
       deposits: '++id, userId, bank, startDate, endDate, isClosed, isArchived',
       cashAssets: '++id, userId, name, isArchived',
@@ -100,23 +103,38 @@ export class MyDepositsDB extends Dexie {
   }
 }
 
-export const db = new MyDepositsDB();
+export const liveDb = new MyDepositsDB('MyDepositsDB');
+export const demoDb = new MyDepositsDB('MyDepositsDemoDB');
 
-export async function clearLocalData() {
+export function getDbForMode(mode: DataMode): MyDepositsDB {
+  return mode === 'demo' ? demoDb : liveDb;
+}
+
+export function getActiveDb(): MyDepositsDB {
+  return getDbForMode(getDataMode());
+}
+
+/**
+ * Race-safe proxy routing every table/transaction call strictly to the Dexie DB
+ * active at the moment of invocation, pinning handles and tracking in-flight writes.
+ */
+export const db: MyDepositsDB = createRoutedDbProxy<MyDepositsDB>(getDbForMode);
+
+export async function clearLocalData(targetDb: MyDepositsDB = liveDb) {
   try {
-    if (!db.isOpen()) {
-      await db.open();
+    if (!targetDb.isOpen()) {
+      await targetDb.open();
     }
-    await db.deposits.clear();
-    await db.banks.clear();
-    await db.appSettings.clear();
-    await db.incomeState.clear();
-    await db.cashAssets.clear();
-    await db.investmentAssets.clear();
-    await db.cryptoAssets.clear();
-    await db.deletedQueue.clear();
-    await db.taxYearSettings.clear();
-    await initDB();
+    await targetDb.deposits.clear();
+    await targetDb.banks.clear();
+    await targetDb.appSettings.clear();
+    await targetDb.incomeState.clear();
+    await targetDb.cashAssets.clear();
+    await targetDb.investmentAssets.clear();
+    await targetDb.cryptoAssets.clear();
+    await targetDb.deletedQueue.clear();
+    await targetDb.taxYearSettings.clear();
+    await initDB(targetDb);
   } catch (error: any) {
     if (error?.name === 'DatabaseClosedError') {
       logger.warn("Database closed while clearing local data.");
@@ -127,12 +145,13 @@ export async function clearLocalData() {
   }
 }
 
-export async function initDB() {
-  const settingsCount = await db.appSettings.count();
+export async function initDB(targetDb: MyDepositsDB = liveDb) {
+  const settingsCount = await targetDb.appSettings.count();
   if (settingsCount === 0) {
-    await db.appSettings.put({
+    await targetDb.appSettings.put({
       id: 'main',
-      theme: 'light',
+      theme: getInitialTheme(),
+      themeSource: 'system',
       defaultNdflRate: 13,
       defaultLimit2025: 210000,
       incomeCalculationMode: 'salary',
@@ -140,24 +159,23 @@ export async function initDB() {
     });
   }
   
-  const taxSettingsCount = await db.taxYearSettings.count();
+  const taxSettingsCount = await targetDb.taxYearSettings.count();
   if (taxSettingsCount === 0) {
-    await db.taxYearSettings.bulkPut([
-      { year: 2024, limit: 150000, ndflRate: 13 },
-      { year: 2025, limit: 210000, ndflRate: 13 },
-      { year: 2026, limit: 160000, ndflRate: 13 },
-      { year: 2027, limit: 160000, ndflRate: 13 }
+    const currentYear = new Date().getFullYear();
+    await targetDb.taxYearSettings.bulkPut([
+      getDefaultDepositTaxSettings(currentYear - 1),
+      getDefaultDepositTaxSettings(currentYear),
     ]);
   }
 
   // Cleanup: Remove any "ghost" test deposits. Test data should stay in session only.
-  const allDeposits = await db.deposits.toArray();
+  const allDeposits = await targetDb.deposits.toArray();
   const testIds = allDeposits
     .filter(d => (d as any).isTest === true)
     .map(d => d.id)
     .filter((id): id is number => id !== undefined);
 
   if (testIds.length > 0) {
-    await db.deposits.bulkDelete(testIds);
+    await targetDb.deposits.bulkDelete(testIds);
   }
 }

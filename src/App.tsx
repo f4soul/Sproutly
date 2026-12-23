@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Layout } from './components/layout/Layout';
 import { GlobalToasts } from './components/ui/GlobalToasts';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db, initDB } from './config/db';
+import { bootstrapActiveDatabase, getDataMode, getDbForMode, trackModeOperation } from './config/db';
 
 import { UnifiedDashboard } from './components/dashboard/UnifiedDashboard';
 const AssetsView = lazy(() => import('./components/assets/AssetsView').then(m => ({ default: m.AssetsView })));
@@ -18,15 +17,16 @@ import { useSettings } from './context/SettingsContext';
 import { useDeposits } from './context/DepositsContext';
 import { useAssets } from './context/AssetsContext';
 import { useIncome } from './context/IncomeContext';
-import { auth } from './config/firebase';
-import { useAuthState } from 'react-firebase-hooks/auth';
 
 import { SproutlyLogo } from './components/ui/SproutlyLogo';
 import { GrainLoader } from './components/ui/GrainLoader';
 import { LandingView } from './components/welcome/LandingView';
 import { changelog } from './data/changelog';
 import { AnimatePresence } from 'motion/react';
-import { applyThemeToDom, getInitialTheme } from './lib/theme';
+import { useDataMode } from './context/DataModeContext';
+import { ModeSwitchOverlay } from './components/ui/DemoModeModals';
+import { applyThemeToDom, getInitialTheme, hasSavedThemePreference } from './lib/theme';
+import { logger } from './lib/logger';
 
 const SplashLoader = ({ theme }: { theme: 'light' | 'dark' }) => (
   <div className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center ${theme === 'dark' ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-950'}`}>
@@ -42,9 +42,25 @@ const SplashLoader = ({ theme }: { theme: 'light' | 'dark' }) => (
 
 
 export default function App() {
+  const [isBootstrapped, setIsBootstrapped] = useState(false);
+
   useEffect(() => {
-    initDB();
+    let active = true;
+    bootstrapActiveDatabase()
+      .catch(() => {
+        // Handled and logged inside bootstrapActiveDatabase
+      })
+      .finally(() => {
+        if (active) setIsBootstrapped(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  if (!isBootstrapped) {
+    return <SplashLoader theme={getInitialTheme()} />;
+  }
 
   return (
     <ErrorBoundary>
@@ -56,7 +72,6 @@ export default function App() {
 }
 
 function AppContent() {
-  const [user] = useAuthState(auth);
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [hasCheckedLock, setHasCheckedLock] = useState(false);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'deposits' | 'ndfl' | 'settings' | 'calendar'>('dashboard');
@@ -77,18 +92,25 @@ function AppContent() {
     }
   }, []);
 
+  const { mode, epoch, isDemo, enterDemo } = useDataMode();
   const { state, isInitialized: isIncomeInitialized } = useIncome();
   const { appSettings: _appSettings, taxSettings: _taxSettings, isSettingsLoading } = useSettings();
   const { deposits: _deposits, isDepositsLoading } = useDeposits();
   const { cashAssets: _cashAssets, investmentAssets: _investmentAssets, cryptoAssets: _cryptoAssets, isAssetsLoading } = useAssets();
   
   const isLockActive = useMemo(() => {
+    if (isDemo) return false;
     return !!(_appSettings && _appSettings.privacyLock?.enabled && (_appSettings.privacyLock?.pin || _appSettings.privacyLock?.pinHash));
-  }, [_appSettings]);
+  }, [_appSettings, isDemo]);
 
   const isLocked = isLockActive && !isUnlocked;
 
   const checkLockStatus = () => {
+    if (isDemo) {
+      setIsUnlocked(true);
+      setHasCheckedLock(true);
+      return;
+    }
     if (!_appSettings || !_appSettings.privacyLock?.enabled || !(_appSettings.privacyLock?.pin || _appSettings.privacyLock?.pinHash)) {
       setIsUnlocked(true);
       setHasCheckedLock(true);
@@ -140,41 +162,83 @@ function AppContent() {
     return getInitialTheme();
   });
 
-  const theme = _appSettings?.theme || localTheme;
+  const isManualCloudTheme = !isDemo && _appSettings?.themeSource === 'manual' && (_appSettings.theme === 'light' || _appSettings.theme === 'dark');
+  const hasExplicitTheme = isDemo
+    ? Boolean(_appSettings?.theme)
+    : isManualCloudTheme || hasSavedThemePreference();
+
+  const theme: 'light' | 'dark' = isDemo
+    ? (_appSettings?.theme || localTheme)
+    : isManualCloudTheme
+      ? _appSettings!.theme
+      : localTheme;
+
+  const handleToggleThemeFromLanding = () => {
+    const nextTheme: 'light' | 'dark' = theme === 'light' ? 'dark' : 'light';
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    applyThemeToDom(nextTheme, { persist: activeMode === 'live' });
+    setLocalTheme(nextTheme);
+    trackModeOperation(
+      activeMode,
+      (async () => {
+        const existing = await targetDb.appSettings.get('main');
+        if (existing) {
+          await targetDb.appSettings.update('main', {
+            theme: nextTheme,
+            themeSource: 'manual',
+            updatedAt: Date.now(),
+          });
+        } else {
+          await targetDb.appSettings.put({
+            id: 'main',
+            theme: nextTheme,
+            themeSource: 'manual',
+            defaultNdflRate: 13,
+            defaultLimit2025: 210000,
+            incomeCalculationMode: 'salary',
+            updatedAt: Date.now(),
+          });
+        }
+      })()
+    ).catch(err => {
+      logger.error('Failed to persist theme toggle from landing view:', err);
+    });
+  };
 
   useEffect(() => {
-    if (_appSettings?.theme) {
-      applyThemeToDom(_appSettings.theme);
+    if (isDemo && _appSettings?.theme) {
+      applyThemeToDom(_appSettings.theme, { persist: false });
+      setLocalTheme(_appSettings.theme);
+    } else if (isManualCloudTheme && _appSettings?.theme) {
+      applyThemeToDom(_appSettings.theme, { persist: true });
       setLocalTheme(_appSettings.theme);
     }
-    
+
     if (_appSettings) {
       checkLockStatus();
     }
-  }, [_appSettings]);
+  }, [_appSettings, isDemo, isManualCloudTheme]);
 
-  // Слушаем системное изменение темы (iOS Control Center, Settings)
+  // Слушаем системное изменение темы (iOS Control Center, macOS, Windows)
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
     const handleChange = (e: MediaQueryListEvent) => {
-      // Если пользователь не выбирал тему явно (нет в localStorage),
-      // следуем системной
-      const saved = localStorage.getItem('theme');
-      if (!saved) {
+      if (isDemo) return;
+      // Если пользователь не выбирал тему явно (нет в localStorage и нет manual в облаке),
+      // следуем системной без фиксации в localStorage
+      if (!hasSavedThemePreference() && _appSettings?.themeSource !== 'manual') {
         const nextTheme = e.matches ? 'dark' : 'light';
-        applyThemeToDom(nextTheme);
+        applyThemeToDom(nextTheme, { persist: false });
         setLocalTheme(nextTheme);
       }
-      // Если есть явный выбор пользователя — не меняем,
-      // пользователь сам выбрал тему
     };
 
-    // Современный API (iOS 14+, Safari 14+)
     mediaQuery.addEventListener('change', handleChange);
 
     return () => mediaQuery.removeEventListener('change', handleChange);
-  }, []);
+  }, [isDemo, _appSettings?.themeSource]);
 
   // Set up visibility change, focus and inactive timers
   useEffect(() => {
@@ -224,8 +288,8 @@ function AppContent() {
   // Track user activity to update last active timestamp
   useEffect(() => {
     // ONLY track activity if the user is currently unlocked, or lock is not active at all.
-    // Otherwise, moving the mouse on the lock screen will reset the timer and bypass the lock!
-    if (isLockActive && !isUnlocked) return;
+    // Never touch lockLastActive while exploring the demo sandbox.
+    if (isDemo || (isLockActive && !isUnlocked)) return;
 
     let timeout: NodeJS.Timeout;
     const trackActivity = () => {
@@ -270,12 +334,12 @@ function AppContent() {
       window.removeEventListener('click', trackActivity);
       if (timeout) clearTimeout(timeout);
     };
-  }, [isLockActive, isUnlocked, _appSettings]);
+  }, [isDemo, isLockActive, isUnlocked, _appSettings]);
 
-  // Sync theme to document element and status bar
+  // Sync theme to document element and status bar without locking system-theme users
   useEffect(() => {
-    applyThemeToDom(theme);
-  }, [theme]);
+    applyThemeToDom(theme, { persist: !isDemo && hasExplicitTheme });
+  }, [theme, isDemo, hasExplicitTheme]);
 
   const deposits = _deposits || [];
   const cashAssets = _cashAssets || [];
@@ -311,6 +375,11 @@ function AppContent() {
     setIsFirstVisit(false);
   };
 
+  const handleStartDemoFromLanding = async () => {
+    await enterDemo();
+    setActiveTab('dashboard');
+  };
+
   useEffect(() => {
     const handleTabChange = (e: Event) => {
       const customEvent = e as CustomEvent<'dashboard' | 'deposits' | 'ndfl' | 'settings' | 'calendar'>;
@@ -323,8 +392,15 @@ function AppContent() {
     };
   }, []);
 
+  const showLanding = isFirstVisit && !isDemo;
+
   if (isLoading || (isLockActive && !hasCheckedLock)) {
-    return <SplashLoader theme={theme} />;
+    return (
+      <>
+        <SplashLoader theme={theme} />
+        <ModeSwitchOverlay />
+      </>
+    );
   }
 
   return (
@@ -344,25 +420,37 @@ function AppContent() {
             
             // Quietly migrate if we got a new hash from legacy pin
             if (migratedPinHash && appSettings) {
-              await db.appSettings.put({
-                ...appSettings,
-                privacyLock: {
-                  ...appSettings.privacyLock,
-                  pinHash: migratedPinHash,
-                  pin: null
-                },
-                updatedAt: Date.now()
-              });
+              const activeMode = getDataMode();
+              if (activeMode === 'live') {
+                await trackModeOperation(
+                  activeMode,
+                  getDbForMode(activeMode).appSettings.put({
+                    ...appSettings,
+                    privacyLock: {
+                      ...appSettings.privacyLock,
+                      pinHash: migratedPinHash,
+                      pin: null
+                    },
+                    updatedAt: Date.now()
+                  })
+                );
+              }
             }
           }}
         />
       )}
       <div className={isLocked ? 'hidden' : 'contents'}>
         <AnimatePresence mode="wait">
-          {isFirstVisit ? (
-            <LandingView key="landing" onStart={handleStart} />
+          {showLanding ? (
+            <LandingView
+              key="landing"
+              onStart={handleStart}
+              onStartDemo={handleStartDemoFromLanding}
+              theme={theme}
+              onToggleTheme={handleToggleThemeFromLanding}
+            />
           ) : (
-            <Layout key="main-layout" activeTab={activeTab} onTabChange={handleNavigation} theme={theme} isLocked={isLocked}>
+            <Layout key={`main-layout-${mode}-${epoch}`} activeTab={activeTab} onTabChange={handleNavigation} theme={theme} isLocked={isLocked}>
               <Suspense fallback={
                 <div className="absolute inset-x-0 top-[calc(env(safe-area-inset-top,0px)+5rem)] bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)] md:inset-y-0 flex items-center justify-center pointer-events-none z-30">
                   <GrainLoader />
@@ -408,7 +496,8 @@ function AppContent() {
           )}
         </AnimatePresence>
       </div>
-      <GlobalToasts isLocked={isLocked} />
+      <GlobalToasts isLocked={isLocked} hideUpdatePrompt={showLanding} />
+      <ModeSwitchOverlay />
     </>
   );
 }

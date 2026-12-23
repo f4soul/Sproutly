@@ -3,7 +3,9 @@ import { Bell, BellRing, Info, RefreshCw, CheckCircle2, AlertCircle, ShieldAlert
 import { requestNotificationPermission, syncFcmToken, checkDeviceTokenStatus } from '../../services/notifications';
 import { showToast } from '../../lib/toast';
 import { useAuthSync } from '../../context/AuthSyncContext';
+import { useDataMode } from '../../context/DataModeContext';
 import { logger } from '../../lib/logger';
+import { DemoGlassCover } from './DemoGlassCover';
 
 function formatDevicesCount(count: number): string {
   const mod10 = count % 10;
@@ -22,12 +24,18 @@ function formatDevicesCount(count: number): string {
 
 export function NotificationsSettings() {
   const { user } = useAuthSync();
+  const { isDemo } = useDataMode();
   const [permissionState, setPermissionState] = useState<NotificationPermission>('default');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isRegisteredInDb, setIsRegisteredInDb] = useState(false);
   const [tokensCount, setTokensCount] = useState(0);
 
   const refreshStatus = useCallback(async () => {
+    if (isDemo) {
+      setIsRegisteredInDb(false);
+      setTokensCount(0);
+      return;
+    }
     if (!('Notification' in window)) return;
     setPermissionState(Notification.permission);
 
@@ -43,13 +51,17 @@ export function NotificationsSettings() {
       setIsRegisteredInDb(false);
       setTokensCount(0);
     }
-  }, [user]);
+  }, [isDemo, user]);
 
   useEffect(() => {
     refreshStatus();
   }, [refreshStatus]);
 
   const handleEnableNotifications = async () => {
+    if (isDemo) {
+      showToast('Недоступно в демо-режиме', 'info');
+      return;
+    }
     if (!('Notification' in window)) {
       showToast('Ваш браузер не поддерживает уведомления', 'error');
       return;
@@ -82,6 +94,10 @@ export function NotificationsSettings() {
   };
 
   const handleResyncToken = async () => {
+    if (isDemo) {
+      showToast('Недоступно в демо-режиме', 'info');
+      return;
+    }
     if (!user) {
       showToast('Авторизуйтесь в аккаунте для синхронизации токена', 'error');
       return;
@@ -105,18 +121,18 @@ export function NotificationsSettings() {
   };
 
   return (
-    <section className="apple-card p-4 sm:p-5 xl:p-6 flex flex-col justify-between h-full">
-      <div className="flex items-center gap-4 mb-4 sm:mb-6 justify-between shrink-0">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center shrink-0">
-            <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500 stroke-[1.5px]" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-base font-bold tracking-tight text-slate-950 dark:text-white truncate">Уведомления</h3>
-            <p className="text-[11px] lg:text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate">Push-напоминания о событиях</p>
+    <DemoGlassCover isDemo={isDemo} contentClassName="justify-between">
+      <div className="flex items-center gap-3 mb-4 sm:mb-6 justify-between shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500 stroke-[1.5px]" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold tracking-tight text-slate-950 dark:text-white truncate">Уведомления</h3>
+              <p className="text-[11px] lg:text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate">Push-напоминания о событиях</p>
+            </div>
           </div>
         </div>
-      </div>
 
       <div className="space-y-4 flex-1 flex flex-col justify-center">
         <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/50 dark:border-white/[0.05] space-y-4 text-sm text-slate-700 dark:text-slate-300">
@@ -129,7 +145,13 @@ export function NotificationsSettings() {
             <div className="min-w-0 space-y-1 flex-1">
               <p className="font-bold text-slate-900 dark:text-white truncate">Статус Push-уведомлений</p>
               
-              {permissionState === 'granted' && isRegisteredInDb ? (
+              {isDemo ? (
+                <div className="text-xs flex items-center gap-2 flex-wrap">
+                  <span className="text-slate-500 dark:text-slate-400 font-medium">
+                    Недоступно в демо-режиме
+                  </span>
+                </div>
+              ) : permissionState === 'granted' && isRegisteredInDb ? (
                 tokensCount > 1 ? (
                   <div className="space-y-1 text-xs">
                     <div className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1.5">
@@ -185,7 +207,7 @@ export function NotificationsSettings() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0 self-start xl:self-center">
-              {permissionState === 'granted' ? (
+              {!isDemo && permissionState === 'granted' ? (
                 <button
                   type="button"
                   onClick={handleResyncToken}
@@ -204,8 +226,8 @@ export function NotificationsSettings() {
                 <button
                   type="button"
                   onClick={handleEnableNotifications}
-                  disabled={isSyncing || permissionState === 'denied'}
-                  className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white rounded-xl font-bold text-xs transition-all flex items-center gap-2 cursor-pointer active:scale-95 shadow-md shadow-indigo-500/20"
+                  disabled={isDemo || isSyncing || permissionState === 'denied'}
+                  className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs transition-all flex items-center gap-2 cursor-pointer active:scale-95 shadow-md shadow-indigo-500/20"
                 >
                   <BellRing className="w-3.5 h-3.5" />
                   <span>{isSyncing ? 'Запрос...' : 'Включить'}</span>
@@ -215,6 +237,6 @@ export function NotificationsSettings() {
           </div>
         </div>
       </div>
-    </section>
+    </DemoGlassCover>
   );
 }

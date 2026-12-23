@@ -231,3 +231,78 @@ export function calculateUnifiedFinance({
     depositTaxBreakdown,
   };
 }
+
+export interface BankWithholdingPreview {
+  bankIncomeRub: number;
+  depositIncomeRub: number;
+  limit: number;
+  rate: number;
+  estimatedWithheld: number;
+  otherDepositsCount: number;
+}
+
+export function estimateBankWithholdingForYear(params: {
+  deposits: Deposit[];
+  draftDeposit: Partial<Deposit>;
+  editingDepositId?: string | number;
+  year: number;
+  taxSettings: TaxYearSettings[];
+  currencyRates?: CurrencyRates | null;
+}): BankWithholdingPreview {
+  const { deposits, draftDeposit, editingDepositId, year, taxSettings, currencyRates } = params;
+  const yearNum = Number(year);
+  const yearSettings =
+    taxSettings.find((s) => Number(s.year) === yearNum) || getDefaultDepositTaxSettings(yearNum);
+  const rate = yearSettings.ndflRate > 13 ? yearSettings.ndflRate / 100 : 0.13;
+  const bankName = (draftDeposit.bank || '').trim();
+
+  if (!bankName) {
+    return {
+      bankIncomeRub: 0,
+      depositIncomeRub: 0,
+      limit: yearSettings.limit,
+      rate,
+      estimatedWithheld: 0,
+      otherDepositsCount: 0,
+    };
+  }
+
+  const normalizedBank = bankName.toLowerCase();
+  const computeDepositYearIncomeRub = (d: Partial<Deposit>): number => {
+    if (!d.startDate) return 0;
+    const rawIncome =
+      calculateIncomeByYears(d as Deposit).find((yi) => Number(yi.year) === yearNum)?.income || 0;
+    if (rawIncome <= 0) return 0;
+    return toRubIncome(rawIncome, d.currency || 'RUB', currencyRates);
+  };
+
+  const draftIncomeRub = draftDeposit.isArchived ? 0 : computeDepositYearIncomeRub(draftDeposit);
+  let otherIncomeRub = 0;
+  let otherDepositsCount = 0;
+
+  deposits.forEach((d) => {
+    if (d.isArchived) return;
+    if (editingDepositId !== undefined && d.id === editingDepositId) return;
+    if ((d.bank || '').trim().toLowerCase() !== normalizedBank) return;
+
+    const incRub = computeDepositYearIncomeRub(d);
+    if (incRub > 0) {
+      otherIncomeRub += incRub;
+      otherDepositsCount += 1;
+    }
+  });
+
+  const bankIncomeRub = draftIncomeRub + otherIncomeRub;
+  const estimatedWithheld =
+    yearNum >= 2027 ? Math.round(Math.max(0, bankIncomeRub - yearSettings.limit) * rate) : 0;
+
+  return {
+    bankIncomeRub,
+    depositIncomeRub: draftIncomeRub,
+    limit: yearSettings.limit,
+    rate,
+    estimatedWithheld,
+    otherDepositsCount,
+  };
+}
+

@@ -1,4 +1,3 @@
-import { logger } from '../lib/logger';
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, User } from 'firebase/auth';
 import { initializeFirestore, setLogLevel, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';

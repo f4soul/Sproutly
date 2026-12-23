@@ -69,8 +69,8 @@ export function DepositFormDateFields({
 
   return (
     <>
-      <div className="space-y-2">
-        <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+      <div className="space-y-1.5">
+        <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
           <Calendar className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
           Дата открытия
         </label>
@@ -125,8 +125,8 @@ export function DepositFormDateFields({
         </div>
       </div>
 
-      <div className="space-y-2">
-        <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
+      <div className="space-y-1.5">
+        <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
           <Clock className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />{" "}
           Срок (дней)
         </label>
@@ -172,8 +172,8 @@ export function DepositFormDateFields({
         </div>
       </div>
 
-      <div className="space-y-2">
-        <label className="h-6 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center justify-between gap-2">
+      <div className="space-y-1.5">
+        <label className="h-5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
             <CalendarX className="w-3.5 h-3.5 text-deposit-500 stroke-[1.5px]" />
             Дата закрытия
@@ -217,7 +217,7 @@ export function DepositFormDateFields({
               }
             }}
             className={cn(
-              "relative flex items-center justify-center gap-1.5 h-6 px-2.5 md:w-6 md:h-6 md:px-0 lg:w-auto lg:h-6 lg:px-2.5 rounded-lg border transition-all duration-200 select-none cursor-pointer text-[9px] font-bold uppercase tracking-wider min-w-0 active:scale-95 shrink-0 after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1.5",
+              "relative flex items-center justify-center gap-1.5 h-5 px-2 md:w-5 md:h-5 md:px-0 lg:w-auto lg:h-5 lg:px-2 rounded-lg border transition-all duration-200 select-none cursor-pointer text-[9px] font-bold uppercase tracking-wider min-w-0 active:scale-95 shrink-0 after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1.5",
               formData.isClosed
                 ? "border-deposit-500/30 bg-deposit-500/10 dark:bg-deposit-500/15 text-deposit-700 dark:text-deposit-300 shadow-[0_2px_12px_rgba(20,184,166,0.15)]"
                 : "border-slate-200/60 dark:border-white/[0.08] bg-white/40 dark:bg-slate-900/60 backdrop-blur-md text-slate-500 dark:text-slate-400 hover:bg-white/80 dark:hover:bg-white/5 shadow-sm"

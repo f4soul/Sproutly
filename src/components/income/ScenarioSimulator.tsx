@@ -141,8 +141,8 @@ export function ScenarioSimulator({
 
       <div className="relative z-10 flex flex-col gap-4">
         {/* Header Section */}
-        <div className="flex sm:flex-row sm:items-center justify-between gap-4 w-full relative">
-          <div className="flex items-center gap-3 flex-row min-w-0">
+        <div className="flex items-center justify-between gap-3 w-full relative">
+          <div className="flex items-center gap-3 flex-row min-w-0 flex-1">
             <div
               className={cn(
                 "w-12 h-12 rounded-2xl flex items-center justify-center transition-colors duration-300 shadow-inner shrink-0",
@@ -153,22 +153,23 @@ export function ScenarioSimulator({
             >
               <Zap size={20} fill={simulation.isActive ? "currentColor" : "none"} className={simulation.isActive ? "animate-pulse" : ""} />
             </div>
-            <div className="min-w-0 relative">
+            <div className="min-w-0 flex-1 flex flex-col justify-center gap-1">
               <div className="flex items-center">
                 <h3 className="text-base sm:text-lg font-black uppercase tracking-[0.1em] whitespace-nowrap leading-none text-slate-950 dark:text-white">
                   What-if
                 </h3>
               </div>
 
-              <div className="relative h-5 mt-1">
+              <div className="min-h-4 flex items-center">
                 <AnimatePresence mode="wait">
                   {!simulation.isActive ? (
                     <motion.p
                       key="promo-text"
-                      initial={{ opacity: 0, y: -2 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -2 }}
-                      className="absolute inset-0 text-[10px] sm:text-xs text-slate-500 truncate select-none leading-none flex items-center"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className="text-[10px] sm:text-xs text-slate-500 truncate select-none leading-tight"
                     >
                       Прогноз дохода
                     </motion.p>
@@ -176,13 +177,16 @@ export function ScenarioSimulator({
                     averageMonthlyNet !== undefined && (
                       <motion.div
                         key="average-badge"
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        className="absolute left-0 top-0 whitespace-nowrap flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-deposit-500/10 border border-deposit-500/20 text-[10px] font-bold text-deposit-600 dark:text-deposit-400 select-none"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.16 }}
+                        className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-tight text-deposit-600 dark:text-deposit-400 drop-shadow-[0_0_8px_rgba(20,184,166,0.4)] select-none min-w-0"
                       >
-                        <span className="opacity-75 uppercase tracking-wide text-[8px]">Средний Net:</span>
-                        <span className="font-extrabold text-[10px] tabular-nums">
+                        <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest opacity-80 whitespace-nowrap">
+                          Средний Net:
+                        </span>
+                        <span className="text-[11px] sm:text-xs font-black tabular-nums whitespace-nowrap">
                           <PrivacyBlur isPrivate={isPrivate}>~{formatCurrency(averageMonthlyNet)}/мес.</PrivacyBlur>
                         </span>
                       </motion.div>

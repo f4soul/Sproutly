@@ -15,15 +15,16 @@ export const BankLogo: React.FC<BankLogoProps> = ({ logoUrl, alt, className }) =
   if (isBuiltIn) {
     // Extract name, e.g. "/logos/tbank.svg" -> "tbank"
     const name = effectiveUrl.substring('/logos/'.length, effectiveUrl.length - '.svg'.length);
+    const isOutlineFallback = name === 'bank-icon';
     return (
-      <svg 
-        className={`text-slate-800 dark:text-slate-200 transition-colors ${className || ''}`} 
+      <svg
+        className={isOutlineFallback ? `text-slate-800 dark:text-slate-200 transition-colors ${className || ''}` : className}
         aria-label={alt}
         fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        stroke={isOutlineFallback ? "currentColor" : "none"}
+        strokeWidth={isOutlineFallback ? "2" : undefined}
+        strokeLinecap={isOutlineFallback ? "round" : undefined}
+        strokeLinejoin={isOutlineFallback ? "round" : undefined}
       >
         <use href={`#icon-${name}`} />
       </svg>

@@ -7,8 +7,8 @@ import { useAuthSync } from '../../../context/AuthSyncContext';
 import { logger } from '../../../lib/logger';
 import { changelog } from '../../../data/changelog';
 import { getDeviceFcmToken } from '../../../services/notifications';
-import { cn } from '../../../lib/utils';
 import { isAdminEmail } from '../../../lib/security';
+import { useDataMode } from '../../../context/DataModeContext';
 
 /**
  * Умные окончания для личных устройств пользователя:
@@ -50,6 +50,7 @@ function formatTotalDevicesCount(count: number): string {
 
 export function AdminReleaseSettings() {
   const { user } = useAuthSync();
+  const { isDemo } = useDataMode();
   const latestRelease = changelog[0];
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [isSendingAll, setIsSendingAll] = useState(false);
@@ -78,8 +79,8 @@ export function AdminReleaseSettings() {
     setPushBody(defaultPushBody);
   }, [latestRelease.version, defaultPushTitle, defaultPushBody]);
 
-  // Security guard: only visible to admin
-  if (!isAdminEmail(user?.email)) {
+  // Security guard: hidden in demo mode and only visible to admin
+  if (isDemo || !isAdminEmail(user?.email)) {
     return null;
   }
 

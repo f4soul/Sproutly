@@ -270,6 +270,7 @@ export interface TaxYearSettings {
 export interface AppSettings {
   id: string;
   theme: 'light' | 'dark';
+  themeSource?: 'system' | 'manual';
   defaultNdflRate: number;
   defaultLimit2025: number;
   incomeCalculationMode?: 'salary' | 'combined';
@@ -290,6 +291,7 @@ export interface AppSettings {
     credentialIds?: string[] | null;
     timeoutMinutes?: number;
   };
+  demoSeedVersion?: number;
   updatedAt?: number;
   userId?: string;
 }

@@ -6,11 +6,13 @@ import { changelog } from '../../data/changelog';
 import { cn } from '../../lib/utils';
 import { useAuthState } from 'react-firebase-hooks/auth';
 import { auth } from '../../config/firebase';
+import { useDataMode } from '../../context/DataModeContext';
 
 export function ReleaseNotesDialog({ isLocked = false }: { isLocked?: boolean }) {
+  const { isDemo } = useDataMode();
   const [isOpen, setIsOpen] = useState(false);
   const [isManual, setIsManual] = useState(false);
-  const [user, loading] = useAuthState(auth);
+  const [, loading] = useAuthState(auth);
   const LATEST_VERSION = changelog[0].version;
 
   // Subscribe to manual open events
@@ -23,9 +25,9 @@ export function ReleaseNotesDialog({ isLocked = false }: { isLocked?: boolean })
     return () => window.removeEventListener('app:show_release_notes', handleOpenNotes);
   }, []);
 
-  // Auto-show release notes
+  // Auto-show release notes (suppressed in demo mode)
   useEffect(() => {
-    if (isLocked || loading) {
+    if (isDemo || isLocked || loading) {
       return;
     }
 
@@ -39,11 +41,13 @@ export function ReleaseNotesDialog({ isLocked = false }: { isLocked?: boolean })
       }, 1500);
       return () => clearTimeout(timer);
     }
-  }, [LATEST_VERSION, isLocked, loading]);
+  }, [LATEST_VERSION, isDemo, isLocked, loading]);
 
   const handleClose = () => {
     setIsOpen(false);
-    localStorage.setItem('last_seen_version', LATEST_VERSION);
+    if (!isDemo) {
+      localStorage.setItem('last_seen_version', LATEST_VERSION);
+    }
   };
 
   return (

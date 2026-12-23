@@ -1,7 +1,8 @@
 import React, { createContext, useContext, ReactNode, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../config/db';
+import { getActiveDb } from '../config/db';
 import { Deposit } from '../types';
+import { useDataMode } from './DataModeContext';
 
 interface DepositsContextType {
   deposits: Deposit[];
@@ -11,9 +12,10 @@ interface DepositsContextType {
 const DepositsContext = createContext<DepositsContextType | null>(null);
 
 export const DepositsProvider = ({ children }: { children: ReactNode }) => {
-  const depositsData = useLiveQuery(() => db.deposits.toArray());
+  const { mode, epoch, isSwitching } = useDataMode();
+  const depositsData = useLiveQuery(() => getActiveDb().deposits.toArray(), [mode, epoch]);
   const deposits = useMemo(() => depositsData || [], [depositsData]);
-  const isDepositsLoading = depositsData === undefined;
+  const isDepositsLoading = isSwitching || depositsData === undefined;
 
   return (
     <DepositsContext.Provider value={{ deposits, isDepositsLoading }}>

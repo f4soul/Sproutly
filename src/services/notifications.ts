@@ -2,6 +2,7 @@ import { logger } from '../lib/logger';
 import { getToken, onMessage } from 'firebase/messaging';
 import { getFirebaseMessaging, auth, db, firebaseConfig } from '../config/firebase';
 import { doc, getDoc, setDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
+import { isDemoMode } from '../config/db/mode';
 
 export interface SyncFcmResult {
   success: boolean;
@@ -19,6 +20,9 @@ export interface TokenStatusResult {
 }
 
 export async function requestNotificationPermission(): Promise<SyncFcmResult> {
+  if (isDemoMode()) {
+    return { success: false, error: 'Недоступно в демо-режиме' };
+  }
   try {
     if (!('Notification' in window)) {
       return { success: false, error: 'Браузер не поддерживает Web Notifications' };
@@ -35,6 +39,9 @@ export async function requestNotificationPermission(): Promise<SyncFcmResult> {
 }
 
 export async function getDeviceFcmToken(): Promise<string | null> {
+  if (isDemoMode()) {
+    return null;
+  }
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') {
       return null;
@@ -79,6 +86,9 @@ export async function getDeviceFcmToken(): Promise<string | null> {
 }
 
 export async function syncFcmToken(): Promise<SyncFcmResult> {
+  if (isDemoMode()) {
+    return { success: false, error: 'Недоступно в демо-режиме' };
+  }
   try {
     if (!('Notification' in window)) {
       return { success: false, error: 'Браузер не поддерживает Push-уведомления' };
@@ -113,6 +123,9 @@ export async function syncFcmToken(): Promise<SyncFcmResult> {
 }
 
 export async function saveTokenToDatabase(token: string): Promise<void> {
+  if (isDemoMode()) {
+    throw new Error('Недоступно в демо-режиме');
+  }
   const user = auth.currentUser;
   if (!user) {
     throw new Error("Пользователь не авторизован. Войдите в аккаунт.");
@@ -122,8 +135,6 @@ export async function saveTokenToDatabase(token: string): Promise<void> {
   const userRef = doc(db, 'users', uid);
   
   try {
-    const { arrayUnion, setDoc } = await import('firebase/firestore');
-    
     // Atomically save token
     await setDoc(userRef, {
       fcmTokens: arrayUnion(token),
@@ -139,6 +150,9 @@ export async function saveTokenToDatabase(token: string): Promise<void> {
 }
 
 export async function removeCurrentDeviceToken(): Promise<boolean> {
+  if (isDemoMode()) {
+    return false;
+  }
   try {
     const user = auth.currentUser;
     if (!user) return false;
@@ -166,6 +180,15 @@ export async function removeCurrentDeviceToken(): Promise<boolean> {
 }
 
 export async function checkDeviceTokenStatus(): Promise<TokenStatusResult> {
+  if (isDemoMode()) {
+    return {
+      permission: 'default',
+      isRegisteredInDb: false,
+      tokensCount: 0,
+      currentToken: null,
+      userEmail: null,
+    };
+  }
   const permission = ('Notification' in window) ? Notification.permission : 'default';
   const user = auth.currentUser;
 

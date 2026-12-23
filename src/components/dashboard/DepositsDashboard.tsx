@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { calculateIncomeByYears } from '../../lib/depositCalculations';
 import { calculateUnifiedFinance } from '../../lib/unifiedFinance';
 import { getDefaultDepositTaxSettings } from '../../lib/constants';
-import { getBankDetails } from '../../lib/banks';
+import { DEFAULT_BANK_ICON, getBankDetails } from '../../lib/banks';
 import { getPlural } from '../../lib/helpers';
 import { Deposit, TaxYearSettings, AppSettings, BankTaxBreakdown } from '../../types';
 import { formatCurrency, cn } from '../../lib/utils';
@@ -230,23 +230,19 @@ export function DepositsDashboard({
           whileHover={{ y: -4 }}
           className="apple-card p-4 sm:p-6 md:p-8 hover:shadow-xl transition-shadow duration-300"
         >
-          <div className="flex items-center justify-between gap-3 mb-5">
-            <div className="min-w-0">
-              <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest truncate">
-                Сверка с банками и ФНС · {selectedYear}
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
-                Банки удерживают 13% изолированно · ФНС сводит вклады и зарплату по шкале 13%–22%
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-3 mb-4 sm:mb-5">
+            <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest min-w-0 truncate">
+              Сверка с банками и ФНС · {selectedYear}
+            </h3>
             {onShowTaxInfo && (
               <button
                 type="button"
                 onClick={onShowTaxInfo}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                aria-label={`Правила ${selectedYear} и ЕНС`}
+                title={`Правила ${selectedYear} и ЕНС`}
+                className="w-7 h-7 -mr-1.5 rounded-full inline-flex items-center justify-center text-slate-400 dark:text-slate-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-500/10 transition-colors cursor-pointer shrink-0 active:scale-95"
               >
-                <Info className="w-3.5 h-3.5 shrink-0" />
-                <span>Правила {selectedYear} и ЕНС</span>
+                <Info className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -399,21 +395,12 @@ export function DepositsDashboard({
                   onClick={() => setSelectedBank(bank.name)}
                   className="w-full text-left flex items-center px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-deposit-500/30 dark:hover:border-deposit-500/30 gap-3 transition-all active:scale-[0.99] cursor-pointer"
                 >
-                  <div
-                    className="w-8 h-8 rounded-lg bg-white dark:bg-slate-950 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 dark:border-slate-800 p-1 shadow-sm"
-                    style={{ backgroundColor: !bankDetails.logoUrl ? `${bankDetails.color}15` : undefined }}
-                  >
-                    {bankDetails.logoUrl ? (
-                      <BankLogo
-                        logoUrl={bankDetails.logoUrl}
-                        alt=""
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <span className="font-black text-[10px]" style={{ color: bankDetails.color }}>
-                        {bankDetails.logoText}
-                      </span>
-                    )}
+                  <div className="w-8 h-8 rounded-lg bg-white/50 dark:bg-transparent flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 dark:border-slate-800 p-1 shadow-sm">
+                    <BankLogo
+                      logoUrl={bankDetails.logoUrl || DEFAULT_BANK_ICON}
+                      alt=""
+                      className="w-full h-full object-contain"
+                    />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-3 mb-0.5">
@@ -502,21 +489,12 @@ export function DepositsDashboard({
                         key={`dashboard-dep-${deposit.id || idx}-${idx}`}
                         className="flex items-center px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 gap-3"
                       >
-                        <div 
-                          className="w-8 h-8 rounded-lg bg-white dark:bg-slate-950 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 dark:border-slate-800 p-1 shadow-sm"
-                          style={{ backgroundColor: !bankDetails.logoUrl ? `${bankDetails.color}15` : undefined }}
-                        >
-                          {bankDetails.logoUrl ? (
-                            <BankLogo
-                              logoUrl={bankDetails.logoUrl}
-                              alt=""
-                              className="w-full h-full object-contain"
-                            />
-                          ) : (
-                            <span className="font-black text-[10px]" style={{ color: bankDetails.color }}>
-                              {bankDetails.logoText}
-                            </span>
-                          )}
+                        <div className="w-8 h-8 rounded-lg bg-white/50 dark:bg-transparent flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 dark:border-slate-800 p-1 shadow-sm">
+                          <BankLogo
+                            logoUrl={bankDetails.logoUrl || DEFAULT_BANK_ICON}
+                            alt=""
+                            className="w-full h-full object-contain"
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-3 mb-0.5">

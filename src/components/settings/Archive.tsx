@@ -1,6 +1,5 @@
 import React, { useState, useRef, Fragment } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db, syncWithFirebase } from '../../config/db';
+import { enqueueDeletionIfLive, getDataMode, getDbForMode, syncWithFirebase, trackModeOperation } from '../../config/db';
 import { Archive as ArchiveIcon, RefreshCcw, BrushCleaning, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
@@ -12,21 +11,26 @@ export const ArchiveHeaderActions = ({ items }: { items: any[] }) => {
 
   const handleClearArchive = async () => {
     if (!items) return;
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
     const ids = items.map(d => d.id as any);
-    await db.deposits.bulkDelete(ids);
-    
-    const { auth } = await import('../../config/firebase');
-    const user = auth.currentUser;
-    if (user) {
-      for (const deposit of items) {
-        if (deposit.id) {
-          const firestoreDocId = typeof deposit.id === 'number' ? `${user.uid}_${deposit.id}` : String(deposit.id);
-          await db.deletedQueue.put({ collection: 'deposits', docId: firestoreDocId, timestamp: Date.now() });
+    await trackModeOperation(
+      activeMode,
+      (async () => {
+        await targetDb.deposits.bulkDelete(ids);
+        if (activeMode === 'live') {
+          for (const deposit of items) {
+            if (deposit.id) {
+              await enqueueDeletionIfLive('deposits', deposit.id);
+            }
+          }
         }
-      }
-    }
+      })()
+    );
     
-    syncWithFirebase();
+    if (activeMode === 'live') {
+      syncWithFirebase();
+    }
     setIsClearModalOpen(false);
   };
 
@@ -109,22 +113,33 @@ export const ArchiveHeaderActions = ({ items }: { items: any[] }) => {
 
 export const Archive: React.FC<{ items: any[] }> = ({ items: items }) => {
   const handleRestore = async (id: string | number) => {
-    await db.deposits.update(id as any, { isArchived: 0, updatedAt: Date.now() });
-    syncWithFirebase();
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    await trackModeOperation(
+      activeMode,
+      targetDb.deposits.update(id as any, { isArchived: 0, updatedAt: Date.now() })
+    );
+    if (activeMode === 'live') {
+      syncWithFirebase();
+    }
   };
 
   const handlePermanentDelete = async (id: string | number) => {
-    await db.deposits.delete(id as any);
+    const activeMode = getDataMode();
+    const targetDb = getDbForMode(activeMode);
+    await trackModeOperation(
+      activeMode,
+      (async () => {
+        await targetDb.deposits.delete(id as any);
+        if (activeMode === 'live') {
+          await enqueueDeletionIfLive('deposits', id);
+        }
+      })()
+    );
     
-    // Also mark as deleted in Firebase if user is logged in
-    const { auth } = await import('../../config/firebase');
-    const user = auth.currentUser;
-    if (user) {
-      const firestoreDocId = typeof id === 'number' ? `${user.uid}_${id}` : String(id);
-      await db.deletedQueue.put({ collection: 'deposits', docId: firestoreDocId, timestamp: Date.now() });
+    if (activeMode === 'live') {
+      syncWithFirebase();
     }
-    
-    syncWithFirebase();
   };
 
   return (

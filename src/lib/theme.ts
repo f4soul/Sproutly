@@ -6,6 +6,32 @@ export const THEME_COLORS = {
 } as const;
 
 /**
+ * Returns the OS/browser preferred theme via prefers-color-scheme.
+ */
+export function getSystemTheme(): Theme {
+  try {
+    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+  } catch {
+    // Fallback if matchMedia is inaccessible
+  }
+  return 'light';
+}
+
+/**
+ * Returns true only when the user explicitly persisted a theme choice in localStorage.
+ */
+export function hasSavedThemePreference(): boolean {
+  try {
+    const saved = localStorage.getItem('theme');
+    return saved === 'light' || saved === 'dark';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Returns the resolved theme based on localStorage,
  * falling back to system preference (prefers-color-scheme).
  */
@@ -15,13 +41,10 @@ export function getInitialTheme(): Theme {
     if (saved === 'light' || saved === 'dark') {
       return saved;
     }
-    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      return 'dark';
-    }
   } catch {
     // Fallback if localStorage is inaccessible
   }
-  return 'light';
+  return getSystemTheme();
 }
 
 /**
@@ -32,8 +55,9 @@ export function getInitialTheme(): Theme {
  * 4) Updates <meta name="theme-color"> with a fresh node for WebKit
  * 5) If page is scrolled, runs micro-shift in requestAnimationFrame to force WebKit top content sampling
  */
-export function applyThemeToDom(theme: Theme): void {
+export function applyThemeToDom(theme: Theme, options: { persist?: boolean } = {}): void {
   if (typeof document === 'undefined') return;
+  const { persist = true } = options;
 
   const isDark = theme === 'dark';
   const targetColor = isDark ? THEME_COLORS.dark : THEME_COLORS.light;
@@ -55,11 +79,13 @@ export function applyThemeToDom(theme: Theme): void {
     document.body.style.backgroundColor = targetColor;
   }
 
-  // Persist to localStorage immediately
-  try {
-    localStorage.setItem('theme', theme);
-  } catch {
-    // Ignore storage restrictions
+  // Persist to localStorage immediately (skip in demo mode to preserve real theme)
+  if (persist) {
+    try {
+      localStorage.setItem('theme', theme);
+    } catch {
+      // Ignore storage restrictions
+    }
   }
 
   // 4. Update <meta name="theme-color"> (delete existing, create fresh node for WebKit)

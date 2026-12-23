@@ -3,7 +3,13 @@ import { ToastContainer } from './ToastContainer';
 import { Toast } from '../../types';
 import { toastEvent } from '../../lib/toast';
 
-export const GlobalToasts = ({ isLocked = false }: { isLocked?: boolean } = {}) => {
+export const GlobalToasts = ({
+  isLocked = false,
+  hideUpdatePrompt = false,
+}: {
+  isLocked?: boolean;
+  hideUpdatePrompt?: boolean;
+} = {}) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -55,5 +61,12 @@ export const GlobalToasts = ({ isLocked = false }: { isLocked?: boolean } = {}) 
     };
   }, []);
 
-  return <ToastContainer toasts={toasts} removeToast={removeToast} isLocked={isLocked} />;
+  return (
+    <ToastContainer
+      toasts={toasts}
+      removeToast={removeToast}
+      isLocked={isLocked}
+      hideUpdatePrompt={hideUpdatePrompt}
+    />
+  );
 };

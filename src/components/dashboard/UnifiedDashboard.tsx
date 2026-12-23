@@ -69,11 +69,26 @@ export function UnifiedDashboard({ deposits, cashAssets = [], investmentAssets =
     { id: 'deposits', label: 'Вклады', icon: Landmark },
   ];
 
+  const depositYears = deposits.flatMap((d) => {
+    const extractYear = (val?: Date | string | null) => {
+      if (!val) return NaN;
+      const dt = val instanceof Date ? val : new Date(val);
+      return Number.isNaN(dt.getTime()) ? NaN : dt.getFullYear();
+    };
+    const startY = extractYear(d.startDate);
+    const endY = extractYear(d.endDate);
+    const list: number[] = [];
+    if (Number.isFinite(startY) && startY > 2000) list.push(startY);
+    if (Number.isFinite(endY) && endY > 2000) list.push(endY);
+    return list;
+  });
+
   const sortedYears = Array.from(
     new Set<number>([
       ...Object.keys(state.years).map(Number),
       ...taxSettings.map((s) => Number(s.year)),
-      Math.max(currentYear, 2027),
+      ...depositYears,
+      currentYear,
     ].filter((y) => Number.isFinite(y) && y > 2000))
   ).sort((a, b) => b - a);
 
