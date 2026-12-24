@@ -55,6 +55,78 @@ export const generateDefaultYear = (year: number, _forceEmpty?: boolean, customN
   return generateEmptyYear(year, customNorms);
 };
 
+export interface BuildNewIncomeYearOptions {
+  customNorms?: number[];
+  templateYear?: YearData;
+}
+
+/**
+ * Resolves the base salary to inherit into a newly created year:
+ * prefers explicit `bonusBase` (or `baseSalary`), otherwise falls back
+ * to the latest non-zero monthly salary (December -> January).
+ */
+function resolveInheritedBonusBase(templateYear?: YearData): number {
+  if (!templateYear) return 0;
+  if (Number.isFinite(templateYear.bonusBase) && templateYear.bonusBase > 0) {
+    return templateYear.bonusBase;
+  }
+  if (Number.isFinite(templateYear.baseSalary) && (templateYear.baseSalary ?? 0) > 0) {
+    return templateYear.baseSalary!;
+  }
+  const months = templateYear.months || [];
+  for (let i = months.length - 1; i >= 0; i--) {
+    const sal = months[i]?.salary;
+    if (Number.isFinite(sal) && sal > 0) {
+      return sal;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Builds a clean new income year with the target year's working-day norms,
+ * inheriting only structural settings (custom columns, bonus block toggles & calc modes,
+ * and base salary reference) from `templateYear`, while keeping all monthly salaries,
+ * bonuses, custom values, and deductions strictly at 0.
+ */
+export const buildNewIncomeYear = (
+  year: number,
+  options: BuildNewIncomeYearOptions = {}
+): YearData => {
+  const { customNorms, templateYear } = options;
+  const baseYear = generateEmptyYear(year, customNorms);
+  const inheritedBonusBase = resolveInheritedBonusBase(templateYear);
+
+  const inheritedColumns = templateYear?.v2?.columns
+    ? templateYear.v2.columns.map((col) => ({ ...col }))
+    : [];
+
+  const inheritedSettings = templateYear?.v2?.settings
+    ? { ...templateYear.v2.settings }
+    : {
+        showQuarterly: false,
+        showAnnual: false,
+        showMonthly: false,
+        showExtraAnnual: false,
+      };
+
+  return {
+    ...baseYear,
+    bonusBase: inheritedBonusBase,
+    baseSalary: inheritedBonusBase,
+    v2: {
+      columns: inheritedColumns,
+      settings: inheritedSettings,
+      months: baseYear.months.map((m) => ({
+        normDays: m.normDays,
+        factDays: m.factDays,
+        salary: 0,
+        values: {},
+      })),
+    },
+  };
+};
+
 export const getDefaultExpandedQuarters = (year: number) => {
   const now = new Date();
   const currentYear = now.getFullYear();

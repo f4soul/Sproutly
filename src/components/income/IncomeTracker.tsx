@@ -2,7 +2,7 @@ import { logger } from '../../lib/logger';
 import React, { useState, useEffect, useMemo, useTransition } from 'react';
 import { SimulationState, MonthData, Deposit, TaxYearSettings } from '../../types';
 import { getOfficialTaxBrackets } from '../../lib/constants';
-import { generateDefaultYear, getDefaultExpandedQuarters } from '../../lib/helpers';
+import { buildNewIncomeYear, getDefaultExpandedQuarters } from '../../lib/helpers';
 import { calculateIncomeSchedule, calculateQuarterKrd, calculateYearKrd } from '../../lib/incomeCalculations';
 import { TaxReferenceModal } from './TaxReferenceModal';
 import { ClearDataModal } from '../ui/ClearDataModal';
@@ -53,6 +53,7 @@ export function IncomeTracker({ isPrivate }: IncomeTrackerProps) {
   const [isSimulationOpen, setIsSimulationOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isColumnsOpen, setIsColumnsOpen] = useState(false);
+  const isAddingYearRef = React.useRef(false);
   
   const [, startTransition] = useTransition();
   const handleSetActiveYear = (year: number) => {
@@ -135,60 +136,68 @@ export function IncomeTracker({ isPrivate }: IncomeTrackerProps) {
   }, [setState]);
 
   const addNewYear = async () => {
-    const existingYears = Object.keys(state.years).map(Number).filter(Number.isFinite);
-    const newYear = existingYears.length > 0 ? Math.max(...existingYears) + 1 : new Date().getFullYear();
-    
-    // Attempt to fetch correct working days
-    let customNorms: number[] | undefined;
+    if (isAddingYearRef.current) return;
+    isAddingYearRef.current = true;
+
     try {
-      customNorms = await CalendarService.getWorkingDays(newYear);
-    } catch (e) {
-      logger.error(e);
+      const existingYears = Object.keys(state.years).map(Number).filter(Number.isFinite);
+      const latestExistingYear = existingYears.length > 0 ? Math.max(...existingYears) : null;
+      const newYear = latestExistingYear !== null ? latestExistingYear + 1 : new Date().getFullYear();
+
+      // Attempt to fetch official working days for the new year
+      let customNorms: number[] | undefined;
+      try {
+        customNorms = await CalendarService.getWorkingDays(newYear);
+      } catch (e) {
+        logger.error(e);
+      }
+
+      let inheritedFromYear: number | null = null;
+
+      setState(prev => {
+        const templateYear =
+          (latestExistingYear !== null ? prev.years[latestExistingYear] : undefined) ||
+          prev.years[prev.activeYear];
+        inheritedFromYear = templateYear ? templateYear.year : null;
+
+        const nextYearData = buildNewIncomeYear(newYear, {
+          customNorms,
+          templateYear,
+        });
+
+        const sourceBrackets =
+          prev.taxBrackets[newYear] ||
+          (newYear >= 2025 && (prev.taxBrackets[newYear - 1]?.length ?? 0) <= 2
+            ? getOfficialTaxBrackets(newYear)
+            : prev.taxBrackets[newYear - 1]) ||
+          getOfficialTaxBrackets(newYear);
+        const clonedBrackets = sourceBrackets.map((b) => ({
+          ...b,
+          limit: b.limit === null || !Number.isFinite(b.limit) ? Infinity : b.limit,
+        }));
+
+        return {
+          ...prev,
+          years: {
+            ...prev.years,
+            [newYear]: nextYearData,
+          },
+          activeYear: newYear,
+          taxBrackets: {
+            ...prev.taxBrackets,
+            [newYear]: clonedBrackets,
+          },
+        };
+      });
+
+      showToast(
+        inheritedFromYear
+          ? `Добавлен ${newYear} год (структура из ${inheritedFromYear})`
+          : `Добавлен ${newYear} год`
+      );
+    } finally {
+      isAddingYearRef.current = false;
     }
-
-    setState(prev => {
-      const defaultYear = generateDefaultYear(newYear, false, customNorms);
-      const emptyV2 = {
-        columns: [],
-        settings: {
-          showQuarterly: false,
-          showAnnual: false,
-          showMonthly: false,
-          showExtraAnnual: false,
-        },
-        months: defaultYear.months.map(m => ({
-          normDays: m.normDays,
-          factDays: m.factDays,
-          salary: m.salary,
-          values: {}
-        }))
-      };
-
-      const sourceBrackets =
-        prev.taxBrackets[newYear] ||
-        (newYear >= 2025 && (prev.taxBrackets[newYear - 1]?.length ?? 0) <= 2
-          ? getOfficialTaxBrackets(newYear)
-          : prev.taxBrackets[newYear - 1]) ||
-        getOfficialTaxBrackets(newYear);
-      const clonedBrackets = sourceBrackets.map((b) => ({
-        ...b,
-        limit: b.limit === null || !Number.isFinite(b.limit) ? Infinity : b.limit,
-      }));
-
-      return {
-        ...prev,
-        years: { 
-          ...prev.years, 
-          [newYear]: { ...defaultYear, v2: emptyV2 }
-        },
-        activeYear: newYear,
-        taxBrackets: {
-          ...prev.taxBrackets,
-          [newYear]: clonedBrackets
-        }
-      };
-    });
-    showToast(`Добавлен ${newYear} год`);
   };
 
   const handleQuarterChange = React.useCallback((qIndex: number, field: 'bonusCoef' | 'bonusAmount', value: number) => {
