@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCalendarEndpoints,
   getFallbackWorkingDays,
   isLeapYear,
+  parseCalendarResponse,
   parseIsDayOffPayload,
 } from '../lib/calendarUtils';
 import { buildIncomeExportRows } from '../lib/incomeExportUtils';
@@ -14,24 +16,46 @@ describe('CalendarService helpers', () => {
     assert.equal(isLeapYear(2024), true);
     assert.equal(isLeapYear(2025), false);
     assert.equal(isLeapYear(2026), false);
+    assert.equal(isLeapYear(2027), false);
     assert.equal(isLeapYear(2000), true);
     assert.equal(isLeapYear(1900), false);
   });
 
-  it('returns official 12-month fallbacks for 2024, 2025, 2026', () => {
+  it('returns official 12-month fallbacks for 2024–2027', () => {
     const d2024 = getFallbackWorkingDays(2024);
     const d2025 = getFallbackWorkingDays(2025);
     const d2026 = getFallbackWorkingDays(2026);
+    const d2027 = getFallbackWorkingDays(2027);
 
     assert.equal(d2024.length, 12);
     assert.equal(d2025.length, 12);
     assert.equal(d2026.length, 12);
+    assert.equal(d2027.length, 12);
     assert.equal(d2024.reduce((a, b) => a + b, 0), 248);
     assert.equal(d2025.reduce((a, b) => a + b, 0), 247);
     assert.equal(d2026.reduce((a, b) => a + b, 0), 247);
+    assert.equal(d2027.reduce((a, b) => a + b, 0), 247);
   });
 
-  it('parses valid 365-day and 366-day isdayoff.ru payloads', () => {
+  it('builds ordered calendar endpoints with optional custom proxy URL', () => {
+    assert.deepEqual(buildCalendarEndpoints(2027), [
+      'https://isdayoff.ru/api/getdata?year=2027',
+    ]);
+    assert.deepEqual(buildCalendarEndpoints(2027, 'https://proxy.example.com/isdayoff'), [
+      'https://proxy.example.com/isdayoff?year=2027',
+      'https://isdayoff.ru/api/getdata?year=2027',
+    ]);
+    assert.deepEqual(buildCalendarEndpoints(2027, 'https://proxy.example.com/cal/{year}'), [
+      'https://proxy.example.com/cal/2027',
+      'https://isdayoff.ru/api/getdata?year=2027',
+    ]);
+    assert.deepEqual(buildCalendarEndpoints(2027, 'https://proxy.example.com/api?cc=ru'), [
+      'https://proxy.example.com/api?cc=ru&year=2027',
+      'https://isdayoff.ru/api/getdata?year=2027',
+    ]);
+  });
+
+  it('parses valid 365-day and 366-day isdayoff.ru payloads and JSON proxy responses', () => {
     // 2026 is non-leap (365 days), all working ('0')
     const allWorking2026 = '0'.repeat(365);
     const parsed2026 = parseIsDayOffPayload(2026, allWorking2026);
@@ -44,6 +68,14 @@ describe('CalendarService helpers', () => {
     assert.ok(parsed2024 !== null);
     assert.equal(parsed2024!.length, 12);
     assert.equal(parsed2024!.reduce((a, b) => a + b, 0), 91 * 3 + 1);
+
+    // JSON array and object proxy payloads
+    const jsonArr = JSON.stringify([15, 19, 22, 22, 19, 21, 22, 22, 22, 21, 20, 22]);
+    assert.deepEqual(parseCalendarResponse(2027, jsonArr), [15, 19, 22, 22, 19, 21, 22, 22, 22, 21, 20, 22]);
+    const jsonObj = JSON.stringify({ workingDays: [15, 19, 22, 22, 19, 21, 22, 22, 22, 21, 20, 22] });
+    assert.deepEqual(parseCalendarResponse(2027, jsonObj), [15, 19, 22, 22, 19, 21, 22, 22, 22, 21, 20, 22]);
+    const jsonRaw = JSON.stringify({ data: allWorking2026 });
+    assert.deepEqual(parseCalendarResponse(2026, jsonRaw), [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]);
   });
 
   it('rejects malformed payloads, wrong lengths, and API error codes', () => {
@@ -53,6 +85,8 @@ describe('CalendarService helpers', () => {
     assert.equal(parseIsDayOffPayload(2024, '0'.repeat(365)), null); // 2024 is leap
     assert.equal(parseIsDayOffPayload(2026, '1'.repeat(365)), null); // 0 working days invalid
     assert.equal(parseIsDayOffPayload(2026, '9'.repeat(365)), null); // invalid code
+    assert.equal(parseCalendarResponse(2027, JSON.stringify([15, 29, 22, 22, 19, 21, 22, 22, 22, 21, 20, 22])), null); // Feb 2027 has 28 days
+    assert.equal(parseCalendarResponse(2027, '{invalid json'), null);
   });
 });
 

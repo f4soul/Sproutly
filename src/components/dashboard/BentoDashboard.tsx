@@ -22,7 +22,8 @@ import {
   convertToRub,
   CurrencyRates,
 } from "../../services/currency";
-import { isDepositClosed, calculateIncome } from "../../lib/depositCalculations";
+import { isDepositClosed } from "../../lib/depositCalculations";
+import { getUpcomingDepositEvents } from "../../lib/upcomingEvents";
 import { AnimatedCurrency } from "../ui/AnimatedCurrency";
 import { AnimatedPercentage } from "../ui/AnimatedPercentage";
 import { PrivacyBlur } from "../ui/PrivacyBlur";
@@ -133,14 +134,6 @@ export function BentoDashboard({
     let totalCashAmount = 0;
     let totalInvestmentsAmount = 0;
     let totalCryptoAmount = 0;
-    const upcomingEvents: {
-      date: Date;
-      type: "deposit_end" | "salary";
-      label: string;
-      amount?: number;
-      currency?: string;
-      income?: number;
-    }[] = [];
 
     deposits.forEach((d) => {
       if (d.isArchived) return;
@@ -151,20 +144,6 @@ export function BentoDashboard({
           d.currency || "RUB",
           rates,
         );
-      }
-
-      if (d.endDate) {
-        const endDate = new Date(d.endDate);
-        if (endDate.getFullYear() === selectedYear) {
-          upcomingEvents.push({
-            date: endDate,
-            type: "deposit_end",
-            label: `Окончание: ${d.bank}`,
-            amount: d.amount,
-            currency: d.currency || "RUB",
-            income: calculateIncome(d),
-          });
-        }
       }
     });
 
@@ -208,11 +187,7 @@ export function BentoDashboard({
       // Salary events removed per user request
     }
 
-    const now = new Date();
-    const sortedEvents = upcomingEvents
-      .filter((e) => e.date >= now)
-      .sort((a, b) => a.date.getTime() - b.date.getTime())
-      .slice(0, 6);
+    const sortedEvents = getUpcomingDepositEvents(deposits, selectedYear);
 
     const prevYear = selectedYear - 1;
     const prevYearData = state.years[prevYear];
